@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     access_token_minutes: int = 8 * 60          # one working shift
 
     production: bool = False
+
+    # Route distance/time for quotes: "estimate" (offline) or "osrm" (real roads)
+    router: str = "estimate"
+    osrm_url: str = "https://router.project-osrm.org"
+
     bcrypt_rounds: int = 12          # tests use fewer rounds to run faster
 
 

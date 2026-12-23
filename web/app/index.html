@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>TaxiFlow – boka taxi i Västernorrland</title>
+  <meta name="description" content="Boka taxi i Sundsvall och Västernorrland. Se priset innan du bokar.">
+  <meta name="theme-color" content="#23262D">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="#boka"><span class="roof" aria-hidden="true">TAXI</span> TaxiFlow</a>
+    <nav class="bar-nav">
+      <a href="#resor" id="nav-rides" hidden>Mina resor</a>
+      <a href="#priser">Priser</a>
+      <button class="link" id="nav-account">Logga in</button>
+    </nav>
+  </header>
+
+  <!-- ============ Book ============ -->
+  <main id="view-boka" class="view">
+    <div id="map" class="map" role="application" aria-label="Karta. Klicka för att välja plats."></div>
+
+    <section class="sheet" aria-label="Boka taxi">
+      <form id="route-form" class="route" autocomplete="off">
+        <div class="field" data-field="pickup">
+          <span class="dot dot-from" aria-hidden="true"></span>
+          <label class="sr" for="pickup-input">Från</label>
+          <input id="pickup-input" placeholder="Var vill du bli hämtad?" enterkeyhint="search">
+          <button type="button" class="icon-btn" id="locate" title="Använd min position" aria-label="Använd min position">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3" stroke="currentColor" stroke-width="1.6"/></svg>
+          </button>
+        </div>
+        <div class="field" data-field="dropoff">
+          <span class="dot dot-to" aria-hidden="true"></span>
+          <label class="sr" for="dropoff-input">Till</label>
+          <input id="dropoff-input" placeholder="Vart ska du?" enterkeyhint="search">
+        </div>
+        <ul class="suggestions" id="suggestions" role="listbox" hidden></ul>
+        <p class="map-hint" id="map-hint">Sök en adress och tryck Enter, välj en plats nedan eller klicka på kartan.</p>
+
+        <div class="options-row">
+          <div class="when" role="radiogroup" aria-label="När">
+            <label><input type="radio" name="when" value="now" checked> Nu</label>
+            <label><input type="radio" name="when" value="later"> Senare</label>
+          </div>
+          <input type="datetime-local" id="pickup-at" aria-label="Hämtningstid" hidden>
+          <div class="stepper" aria-label="Antal passagerare">
+            <button type="button" id="pax-minus" aria-label="Färre passagerare">−</button>
+            <span id="pax" aria-live="polite">1</span>
+            <span class="pax-label" id="pax-label">person</span>
+            <button type="button" id="pax-plus" aria-label="Fler passagerare">+</button>
+          </div>
+        </div>
+      </form>
+
+      <p class="error" id="quote-error" role="alert" hidden></p>
+
+      <div id="quote" hidden>
+        <p class="trip-facts" id="trip-facts"></p>
+        <div class="classes" id="classes" role="radiogroup" aria-label="Välj bil"></div>
+        <label class="note">Meddelande till föraren (valfritt)
+          <input id="note" maxlength="300" placeholder="T.ex. portkod, bagage eller barnstol">
+        </label>
+        <button class="btn btn-book" id="book" disabled>Välj en bil</button>
+        <p class="fine" id="quote-expiry"></p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ============ My rides ============ -->
+  <main id="view-resor" class="view page" hidden>
+    <h1>Mina resor</h1>
+    <ul class="rides" id="ride-list"></ul>
+  </main>
+
+  <!-- ============ Prices ============ -->
+  <main id="view-priser" class="view page" hidden>
+    <h1>Priser</h1>
+    <p class="lead">När du bokar i appen får du alltid ett <strong>fast pris</strong> innan du bokar. Priset räknas fram från taxan nedan och den beräknade sträckan och tiden.</p>
+    <p class="lead">Jämförpriset är vad en resa på 10 km som tar 15 minuter kostar, inklusive startavgift och moms. Använd det för att jämföra taxibolag.</p>
+    <div class="price-table" id="price-table"></div>
+    <p class="fine">Dag: vardagar 06–19. Kväll och helg: övrig tid. Alla priser inklusive 6 % moms.</p>
+  </main>
+
+  <!-- ============ Login / register ============ -->
+  <dialog id="account-dialog" aria-labelledby="account-title">
+    <div class="dialog-head">
+      <h2 id="account-title">Logga in</h2>
+      <button class="icon-btn" id="account-close" aria-label="Stäng">✕</button>
+    </div>
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-mode="login">Logga in</button>
+      <button role="tab" aria-selected="false" data-mode="register">Skapa konto</button>
+    </div>
+    <form id="login-form" class="stack">
+      <label>E-post <input name="username" type="email" autocomplete="username" required></label>
+      <label>Lösenord <input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="error" role="alert" hidden></p>
+      <button class="btn">Logga in</button>
+    </form>
+    <form id="register-form" class="stack" hidden>
+      <label>Namn <input name="full_name" autocomplete="name" required minlength="2"></label>
+      <label>E-post <input name="email" type="email" autocomplete="email" required></label>
+      <label>Mobilnummer <input name="phone" type="tel" autocomplete="tel" required minlength="6"></label>
+      <label>Lösenord (minst 10 tecken) <input name="password" type="password" autocomplete="new-password" minlength="10" required></label>
+      <p class="error" role="alert" hidden></p>
+      <button class="btn">Skapa konto</button>
+    </form>
+    <p class="fine">Vi använder dina uppgifter bara för att genomföra resan och kontakta dig om den.</p>
+  </dialog>
+
+  <dialog id="booked-dialog" aria-labelledby="booked-title">
+    <div class="booked">
+      <div class="booked-icon" aria-hidden="true">✓</div>
+      <h2 id="booked-title">Din taxi är bokad</h2>
+      <p id="booked-text"></p>
+      <button class="btn" id="booked-ok">Visa mina resor</button>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

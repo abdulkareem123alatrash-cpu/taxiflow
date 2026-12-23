@@ -10,7 +10,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from .models import Role, VehicleClass
+from .models import RideStatus, Role, TariffPeriod, VehicleClass
 
 # Swedish plates: ABC123, or the newer ABC12D
 REG_RE = re.compile(r"^[A-Z]{3}\d{2}[A-Z0-9]$")
@@ -167,3 +167,106 @@ class AuditOut(ORM):
     entity: str
     entity_id: int | None
     details: dict
+
+
+# ---------------------------------------------------------------------------
+# Step 2: customers, prices and bookings
+# ---------------------------------------------------------------------------
+
+class CustomerRegister(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    email: EmailStr
+    phone: str = Field(min_length=6, max_length=30)
+    password: str = Field(min_length=10, max_length=128)
+
+
+class Place(BaseModel):
+    name: str
+    lat: float
+    lon: float
+
+
+class Point(BaseModel):
+    address: str = Field(min_length=2, max_length=200)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+
+
+class QuoteRequest(BaseModel):
+    pickup: Point
+    dropoff: Point
+    pickup_at: datetime | None = None          # None = as soon as possible
+    passengers: int = Field(default=1, ge=1, le=8)
+
+
+class QuoteOption(BaseModel):
+    vehicle_class: VehicleClass
+    price_ore: int
+    comparison_price_ore: int
+    quote_token: str
+
+
+class QuoteOut(BaseModel):
+    distance_m: int
+    duration_s: int
+    route_source: str
+    period: TariffPeriod
+    pickup_at: datetime
+    expires_at: datetime
+    options: list[QuoteOption]
+
+
+class RideCreate(BaseModel):
+    quote_token: str
+    note_to_driver: str = Field(default="", max_length=300)
+
+
+class RideOut(ORM):
+    id: int
+    status: RideStatus
+    pickup_address: str
+    pickup_lat: float
+    pickup_lon: float
+    dropoff_address: str
+    dropoff_lat: float
+    dropoff_lon: float
+    pickup_at: datetime
+    is_prebooked: bool
+    passengers: int
+    vehicle_class: VehicleClass
+    note_to_driver: str
+    price_ore: int
+    vat_ore: int = 0
+    distance_m: int
+    duration_s: int
+    created_at: datetime
+    cancelled_at: datetime | None
+    cancel_reason: str
+
+
+class AdminRideOut(RideOut):
+    customer_name: str
+    customer_phone: str
+
+
+class CancelRide(BaseModel):
+    reason: str = Field(default="", max_length=200)
+
+
+class TariffOut(ORM):
+    id: int
+    vehicle_class: VehicleClass
+    period: TariffPeriod
+    start_fee_ore: int
+    per_km_ore: int
+    per_minute_ore: int
+    minimum_fare_ore: int
+    comparison_price_ore: int = 0
+    updated_at: datetime
+
+
+class TariffUpdate(BaseModel):
+    start_fee_ore: int = Field(ge=0, le=100_000)
+    per_km_ore: int = Field(ge=0, le=100_000)
+    per_minute_ore: int = Field(ge=0, le=100_000)
+    minimum_fare_ore: int = Field(ge=0, le=500_000)

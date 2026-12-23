@@ -172,7 +172,8 @@ $("#change-password-dialog").addEventListener("cancel", (event) => event.prevent
 
 // ---------- Tabs ----------
 
-const loaders = { drivers: loadDrivers, vehicles: loadVehicles, staff: loadStaff, audit: loadAudit };
+const loaders = { drivers: loadDrivers, vehicles: loadVehicles, rides: loadRides, tariffs: loadTariffs,
+                  staff: loadStaff, audit: loadAudit };
 
 function openTab(name) {
   if (!loaders[name]) name = "drivers";
@@ -369,6 +370,84 @@ async function setVehicle(v, active) {
   } catch (err) { toast(err.message, true); }
 }
 
+// ---------- Bookings ----------
+
+const kr = (ore) => `${(ore / 100).toLocaleString("sv-SE", { maximumFractionDigits: 2 })} kr`;
+const RIDE_STATUS = {
+  booked: ["Väntar på bil", "warn"], assigned: ["Skickad till bil", "ok"], accepted: ["Accepterad", "ok"],
+  arrived: ["Bilen framme", "ok"], on_trip: ["Pågår", "ok"], completed: ["Klar", "ok"],
+  cancelled: ["Avbokad", "off"], no_show: ["Uteblev", "bad"],
+};
+
+async function loadRides() {
+  const filter = $("#ride-filter").value;
+  const rides = await api(`/api/admin/rides${filter ? `?status_filter=${filter}` : ""}`);
+  if (!filter) {
+    const waiting = rides.filter((r) => r.status === "booked").length;
+    const total = rides.filter((r) => r.status !== "cancelled").reduce((s, r) => s + r.price_ore, 0);
+    const n = rides.length === 1 ? "1 bokning" : `${rides.length} bokningar`;
+    $("#ride-summary").textContent = `${n} de senaste 7 dagarna, ${waiting} väntar på bil, bokat värde ${kr(total)}`;
+  }
+  const rows = rides.map((r) => {
+    const [text, kind] = RIDE_STATUS[r.status] || [r.status, "off"];
+    return el("tr", {},
+      el("td", {}, fmtDateTime.format(new Date(r.pickup_at)), el("span", { class: "sub" }, r.is_prebooked ? "Förbokad" : "Direkt")),
+      el("td", {}, r.customer_name, el("span", { class: "sub" }, r.customer_phone)),
+      el("td", { class: "details" }, r.pickup_address, el("span", { class: "sub" }, `till ${r.dropoff_address}`)),
+      el("td", {}, CLASS_NAMES[r.vehicle_class], el("span", { class: "sub" }, `${r.passengers} pers.`)),
+      el("td", { class: "num" }, kr(r.price_ore), el("span", { class: "sub" }, `${(r.distance_m / 1000).toFixed(1)} km`)),
+      el("td", {}, badge(text, kind)),
+    );
+  });
+  $("#ride-rows").replaceChildren(...(rows.length ? rows :
+    [el("tr", { class: "empty-row" }, el("td", { colspan: 6 }, "Inga bokningar."))]));
+}
+$("#ride-filter").addEventListener("change", () => loadRides().catch((e) => toast(e.message, true)));
+
+// ---------- Prices ----------
+
+const PERIODS = { dag: "Dag (vardag 06–19)", kvall_helg: "Kväll och helg" };
+
+async function loadTariffs() {
+  const tariffs = await api("/api/admin/tariffs");
+  const rows = tariffs.map((t) => el("tr", {},
+    el("td", {}, CLASS_NAMES[t.vehicle_class]),
+    el("td", {}, PERIODS[t.period]),
+    el("td", { class: "num" }, kr(t.start_fee_ore)),
+    el("td", { class: "num" }, kr(t.per_km_ore)),
+    el("td", { class: "num" }, kr(t.per_minute_ore)),
+    el("td", { class: "num" }, kr(t.minimum_fare_ore)),
+    el("td", { class: "num" }, el("strong", {}, kr(t.comparison_price_ore))),
+    el("td", {}, el("div", { class: "actions" },
+      el("button", { class: "btn btn-quiet btn-small", onclick: () => editTariff(t) }, "Ändra"))),
+  ));
+  $("#tariff-rows").replaceChildren(...(rows.length ? rows :
+    [el("tr", { class: "empty-row" }, el("td", { colspan: 8 }, "Ingen prislista än. Kör: python -m app.cli seed-tariffs"))]));
+}
+
+function editTariff(t) {
+  const form = $("#tariff-form");
+  form.start_fee.value = t.start_fee_ore / 100;
+  form.per_km.value = t.per_km_ore / 100;
+  form.per_minute.value = t.per_minute_ore / 100;
+  form.minimum_fare.value = t.minimum_fare_ore / 100;
+  $("#tariff-dialog-title").textContent = `${CLASS_NAMES[t.vehicle_class]}, ${PERIODS[t.period].toLowerCase()}`;
+  const preview = () => {
+    const cmp = Number(form.start_fee.value) + 10 * Number(form.per_km.value) + 15 * Number(form.per_minute.value);
+    $("#tariff-preview").textContent = `Nytt jämförpris: ${Math.round(cmp)} kr (var ${kr(t.comparison_price_ore)})`;
+  };
+  form.oninput = preview;
+  preview();
+  formDialog($("#tariff-dialog"), form, async (data) => {
+    const ore = (v) => Math.round(Number(v) * 100);
+    await api(`/api/admin/tariffs/${t.id}`, { method: "PUT", body: {
+      start_fee_ore: ore(data.start_fee), per_km_ore: ore(data.per_km),
+      per_minute_ore: ore(data.per_minute), minimum_fare_ore: ore(data.minimum_fare) } });
+    toast("Taxan är sparad. Den gäller nya bokningar.");
+    await loadTariffs();
+  });
+}
+
 // ---------- Staff ----------
 
 async function loadStaff() {
@@ -420,9 +499,11 @@ const ACTIONS = {
   "vehicle.activated": "Satte bil i trafik", "vehicle.deactivated": "Tog bil ur trafik",
   "staff.created": "Skapade personalkonto", "staff.activated": "Aktiverade personal",
   "staff.deactivated": "Stängde av personal",
+  "customer.registered": "Nytt kundkonto", "ride.booked": "Bokade resa", "ride.cancelled": "Avbokade resa",
+  "tariff.updated": "Ändrade taxa",
 };
 
-const ENTITIES = { driver: "Förare", vehicle: "Bil", user: "Konto" };
+const ENTITIES = { driver: "Förare", vehicle: "Bil", user: "Konto", ride: "Resa", tariff: "Taxa" };
 
 function describe(details) {
   const parts = [];
@@ -431,6 +512,12 @@ function describe(details) {
   if (details.driver_number) parts.push(`förare nr ${details.driver_number}`);
   if (details.fields) parts.push(`ändrade: ${details.fields.join(", ")}`);
   if (details.role) parts.push(details.role === "admin" ? "administratör" : "trafikledare");
+  if (details.price_ore) parts.push(kr(details.price_ore));
+  if (details.vehicle_class) parts.push(CLASS_NAMES[details.vehicle_class] || details.vehicle_class);
+  if (details.before && details.after) {
+    const cmp = (t) => t.start_fee_ore + 10 * t.per_km_ore + 15 * t.per_minute_ore;
+    parts.push(`jämförpris ${kr(cmp(details.before))} → ${kr(cmp(details.after))}`);
+  }
   return parts.join(" · ");
 }
 

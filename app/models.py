@@ -5,13 +5,15 @@ Database tables.
   driver_profiles extra data for drivers (taxi licence, driver number)
   vehicles        the taxi cars
   audit_log       who did what and when – needed to settle disputes
+  tariffs         price lists per vehicle class and period (step 2)
+  rides           booked taxi rides (step 2)
 """
 
 import enum
 from datetime import date, datetime, timezone
 
-from sqlalchemy import (JSON, Boolean, Date, DateTime, Enum, ForeignKey, Integer,
-                        String, Text)
+from sqlalchemy import (JSON, Boolean, Date, DateTime, Enum, Float, ForeignKey, Integer,
+                        String, Text, UniqueConstraint)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -100,3 +102,73 @@ class AuditLog(Base):
     details: Mapped[dict] = mapped_column(JSON, default=dict)
 
     actor: Mapped[User | None] = relationship()
+
+
+# ---------------------------------------------------------------------------
+# Step 2: prices and bookings
+# ---------------------------------------------------------------------------
+
+class TariffPeriod(str, enum.Enum):
+    dag = "dag"                    # Monday–Friday 06:00–19:00
+    kvall_helg = "kvall_helg"      # evenings, nights and weekends
+
+
+class Tariff(Base):
+    """The price list for one vehicle class in one period. All prices in öre incl. VAT."""
+    __tablename__ = "tariffs"
+    __table_args__ = (UniqueConstraint("vehicle_class", "period", name="uq_tariff_class_period"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    vehicle_class: Mapped[VehicleClass] = mapped_column(Enum(VehicleClass, name="vehicle_class"))
+    period: Mapped[TariffPeriod] = mapped_column(Enum(TariffPeriod, name="tariff_period"))
+    start_fee_ore: Mapped[int] = mapped_column(Integer)
+    per_km_ore: Mapped[int] = mapped_column(Integer)
+    per_minute_ore: Mapped[int] = mapped_column(Integer)
+    minimum_fare_ore: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class RideStatus(str, enum.Enum):
+    booked = "booked"            # booked, waiting for a car (dispatch comes in step 4)
+    assigned = "assigned"        # step 4: sent to a car
+    accepted = "accepted"        # step 3: the driver accepted
+    arrived = "arrived"          # the car is at the pickup address
+    on_trip = "on_trip"          # passenger in the car
+    completed = "completed"
+    cancelled = "cancelled"
+    no_show = "no_show"
+
+
+class Ride(Base):
+    """A booked taxi ride."""
+    __tablename__ = "rides"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    customer_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    status: Mapped[RideStatus] = mapped_column(Enum(RideStatus, name="ride_status"),
+                                               default=RideStatus.booked, index=True)
+
+    pickup_address: Mapped[str] = mapped_column(String(200))
+    pickup_lat: Mapped[float] = mapped_column(Float)
+    pickup_lon: Mapped[float] = mapped_column(Float)
+    dropoff_address: Mapped[str] = mapped_column(String(200))
+    dropoff_lat: Mapped[float] = mapped_column(Float)
+    dropoff_lon: Mapped[float] = mapped_column(Float)
+
+    pickup_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    is_prebooked: Mapped[bool] = mapped_column(Boolean, default=False)   # booked for later
+    passengers: Mapped[int] = mapped_column(Integer, default=1)
+    vehicle_class: Mapped[VehicleClass] = mapped_column(Enum(VehicleClass, name="vehicle_class"))
+    note_to_driver: Mapped[str] = mapped_column(String(300), default="")
+
+    # The fixed price the customer accepted, and what it was based on
+    price_ore: Mapped[int] = mapped_column(Integer)
+    distance_m: Mapped[int] = mapped_column(Integer)
+    duration_s: Mapped[int] = mapped_column(Integer)
+    tariff_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_reason: Mapped[str] = mapped_column(String(200), default="")
+
+    customer: Mapped[User] = relationship()

@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from .config import check_production_settings, get_settings
 from .db import create_tables, get_db
-from .routers import auth, drivers, staff, vehicles
+from .routers import auth, customer, drivers, staff, tariffs, vehicles
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 
@@ -44,6 +44,8 @@ app.include_router(auth.router)
 app.include_router(drivers.router)
 app.include_router(vehicles.router)
 app.include_router(staff.router)
+app.include_router(tariffs.router)
+app.include_router(customer.router)
 
 
 @app.get("/api/health", tags=["Övervakning"])
@@ -64,7 +66,8 @@ async def security_headers(request, call_next):
 
 @app.get("/", include_in_schema=False)
 def root():
-    return RedirectResponse("/admin/")
+    return RedirectResponse("/app/")
 
 
 app.mount("/admin", StaticFiles(directory=WEB / "admin", html=True), name="admin")
+app.mount("/app", StaticFiles(directory=WEB / "app", html=True), name="customer-app")

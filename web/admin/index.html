@@ -27,6 +27,8 @@
       <nav class="tabs" role="tablist" aria-label="Avsnitt">
         <button role="tab" data-tab="drivers" aria-selected="true">Förare</button>
         <button role="tab" data-tab="vehicles" aria-selected="false">Bilar</button>
+        <button role="tab" data-tab="rides" aria-selected="false">Bokningar</button>
+        <button role="tab" data-tab="tariffs" aria-selected="false">Priser</button>
         <button role="tab" data-tab="staff" aria-selected="false">Personal</button>
         <button role="tab" data-tab="audit" aria-selected="false">Händelselogg</button>
       </nav>
@@ -74,6 +76,47 @@
             <tbody id="vehicle-rows"></tbody>
           </table>
         </div>
+      </section>
+
+      <!-- Bookings -->
+      <section id="tab-rides" class="tab-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <h1>Bokningar</h1>
+            <p class="summary" id="ride-summary"></p>
+          </div>
+        </div>
+        <div class="toolbar">
+          <select id="ride-filter" aria-label="Visa">
+            <option value="">Alla bokningar</option>
+            <option value="booked">Väntar på bil</option>
+            <option value="cancelled">Avbokade</option>
+            <option value="completed">Klara</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Hämtning</th><th>Kund</th><th>Från och till</th><th>Bil</th><th class="num">Pris</th><th>Status</th></tr></thead>
+            <tbody id="ride-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Prices -->
+      <section id="tab-tariffs" class="tab-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <h1>Priser</h1>
+            <p class="summary">Kunden får ett fast pris från taxan innan hen bokar. Ändringar gäller nya bokningar.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Biltyp</th><th>Period</th><th class="num">Startavgift</th><th class="num">Per km</th><th class="num">Per minut</th><th class="num">Lägsta pris</th><th class="num">Jämförpris</th><th><span class="sr">Åtgärder</span></th></tr></thead>
+            <tbody id="tariff-rows"></tbody>
+          </table>
+        </div>
+        <p class="hint" style="margin-top:12px">Jämförpris = en resa på 10 km som tar 15 minuter, inklusive startavgift och moms. Det ska stå på prisdekalen i bilen.</p>
       </section>
 
       <!-- Staff -->
@@ -165,6 +208,26 @@
       <div class="dialog-actions">
         <button class="btn btn-quiet" value="cancel" formnovalidate>Avbryt</button>
         <button class="btn btn-primary" value="save">Spara</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="tariff-dialog">
+    <form method="dialog" id="tariff-form" class="stack">
+      <h2 id="tariff-dialog-title">Ändra taxa</h2>
+      <div class="row">
+        <label>Startavgift (kr) <input name="start_fee" type="number" min="0" step="1" required></label>
+        <label>Lägsta pris (kr) <input name="minimum_fare" type="number" min="0" step="1" required></label>
+      </div>
+      <div class="row">
+        <label>Per km (kr) <input name="per_km" type="number" min="0" step="0.5" required></label>
+        <label>Per minut (kr) <input name="per_minute" type="number" min="0" step="0.5" required></label>
+      </div>
+      <p class="hint" id="tariff-preview"></p>
+      <p class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" value="cancel" formnovalidate>Avbryt</button>
+        <button class="btn btn-primary" value="save">Spara taxa</button>
       </div>
     </form>
   </dialog>

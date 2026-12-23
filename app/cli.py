@@ -3,7 +3,8 @@ Command-line tools.
 
   python -m app.cli init-db             create the tables
   python -m app.cli create-admin EMAIL  create an admin (you choose the password)
-  python -m app.cli seed-demo           demo drivers and cars in Västernorrland
+  python -m app.cli seed-demo           demo drivers, cars and prices in Västernorrland
+  python -m app.cli seed-tariffs        only the example price list
 """
 
 import argparse
@@ -15,7 +16,8 @@ from datetime import date, datetime, timedelta, timezone
 from sqlalchemy import func, select
 
 from .db import SessionLocal, create_tables
-from .models import DriverProfile, Role, User, Vehicle, VehicleClass
+from .models import DriverProfile, Role, Tariff, User, Vehicle, VehicleClass
+from .pricing import default_tariffs
 from .security import hash_password
 
 # Invented people – any likeness to real persons is a coincidence
@@ -99,6 +101,16 @@ def seed_demo(drivers: int = 16, cars: int = 12) -> None:
     print(f"Klart: {drivers} förare, {cars} bilar och en operatör (operator@demo.taxiflow.se).")
 
 
+def seed_tariffs() -> None:
+    with SessionLocal() as db:
+        if db.scalar(select(func.count()).select_from(Tariff)):
+            print("Det finns redan en prislista – ändra den i admin under Priser.")
+            return
+        db.add_all(default_tariffs())
+        db.commit()
+    print("Exempelprislistan är inlagd. Ändra priserna i admin under Priser.")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -106,7 +118,8 @@ def main() -> None:
     admin = sub.add_parser("create-admin", help="Skapa en admin")
     admin.add_argument("email")
     admin.add_argument("--name", default="Administratör")
-    sub.add_parser("seed-demo", help="Demoförare och demobilar")
+    sub.add_parser("seed-demo", help="Demoförare, demobilar och priser")
+    sub.add_parser("seed-tariffs", help="Bara exempelprislistan")
     args = parser.parse_args()
 
     create_tables()
@@ -114,6 +127,9 @@ def main() -> None:
         create_admin(args.email, args.name)
     elif args.command == "seed-demo":
         seed_demo()
+        seed_tariffs()
+    elif args.command == "seed-tariffs":
+        seed_tariffs()
     else:
         print("Tabellerna är skapade.")
 
