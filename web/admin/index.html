@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaxiFlow Admin</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='8' y='30' width='84' height='40' rx='8' fill='%23FFC72C'/><text x='50' y='60' font-size='26' font-weight='700' text-anchor='middle' font-family='Arial'>TAXI</text></svg>">
+</head>
+<body>
+  <!-- ================= Login ================= -->
+  <main id="login-view" class="login" hidden>
+    <div class="roof-sign" aria-hidden="true">TAXI</div>
+    <h1>TaxiFlow Admin</h1>
+    <form id="login-form" class="stack">
+      <label>E-post <input name="username" type="email" autocomplete="username" required autofocus></label>
+      <label>Lösenord <input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="form-error" id="login-error" role="alert"></p>
+      <button class="btn btn-primary" type="submit">Logga in</button>
+    </form>
+  </main>
+
+  <!-- ================= App ================= -->
+  <div id="app-view" hidden>
+    <header class="topbar">
+      <div class="brand"><span class="roof-sign roof-sign-small" aria-hidden="true">TAXI</span> TaxiFlow <span class="brand-sub">Admin</span></div>
+      <nav class="tabs" role="tablist" aria-label="Avsnitt">
+        <button role="tab" data-tab="drivers" aria-selected="true">Förare</button>
+        <button role="tab" data-tab="vehicles" aria-selected="false">Bilar</button>
+        <button role="tab" data-tab="staff" aria-selected="false">Personal</button>
+        <button role="tab" data-tab="audit" aria-selected="false">Händelselogg</button>
+      </nav>
+      <div class="who"><span id="who-name"></span><button class="btn btn-quiet" id="logout">Logga ut</button></div>
+    </header>
+
+    <main class="content">
+      <!-- Drivers -->
+      <section id="tab-drivers" class="tab-panel">
+        <div class="panel-head">
+          <div>
+            <h1>Förare</h1>
+            <p class="summary" id="driver-summary"></p>
+          </div>
+          <button class="btn btn-primary" id="new-driver">Ny förare</button>
+        </div>
+        <div class="toolbar">
+          <input type="search" id="driver-search" placeholder="Sök namn, e-post eller legitimation" aria-label="Sök förare">
+          <select id="driver-filter" aria-label="Visa">
+            <option value="">Alla förare</option>
+            <option value="true">Aktiva</option>
+            <option value="false">Inaktiva</option>
+          </select>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th class="num">Nr</th><th>Namn</th><th>Telefon</th><th>Taxiförarlegitimation</th><th>Status</th><th>Senast inloggad</th><th><span class="sr">Åtgärder</span></th></tr></thead>
+            <tbody id="driver-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Vehicles -->
+      <section id="tab-vehicles" class="tab-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <h1>Bilar</h1>
+            <p class="summary" id="vehicle-summary"></p>
+          </div>
+          <button class="btn btn-primary" id="new-vehicle">Ny bil</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th class="num">Bil</th><th>Reg.nr</th><th>Märke och modell</th><th>Typ</th><th class="num">Platser</th><th>Taxameter</th><th>Status</th><th><span class="sr">Åtgärder</span></th></tr></thead>
+            <tbody id="vehicle-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Staff -->
+      <section id="tab-staff" class="tab-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <h1>Personal</h1>
+            <p class="summary">Administratörer och trafikledare</p>
+          </div>
+          <button class="btn btn-primary" id="new-staff">Nytt konto</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Namn</th><th>E-post</th><th>Roll</th><th>Status</th><th>Senast inloggad</th><th><span class="sr">Åtgärder</span></th></tr></thead>
+            <tbody id="staff-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- Audit -->
+      <section id="tab-audit" class="tab-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <h1>Händelselogg</h1>
+            <p class="summary">De senaste 200 händelserna. Används för att reda ut vad som hänt.</p>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Tid</th><th>Vem</th><th>Händelse</th><th>Detaljer</th></tr></thead>
+            <tbody id="audit-rows"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- ================= Dialogs ================= -->
+  <dialog id="driver-dialog">
+    <form method="dialog" id="driver-form" class="stack">
+      <h2 id="driver-dialog-title">Ny förare</h2>
+      <label>Namn <input name="full_name" required minlength="2"></label>
+      <div class="row">
+        <label>E-post <input name="email" type="email" required></label>
+        <label>Telefon <input name="phone" type="tel"></label>
+      </div>
+      <div class="row">
+        <label>Förarnummer <input name="driver_number" type="number" min="1" required></label>
+        <label>Legitimationsnummer <input name="taxi_license_number" required></label>
+      </div>
+      <label>Legitimationen gäller till <input name="taxi_license_expires" type="date" required></label>
+      <label>Anteckningar <textarea name="notes" rows="2"></textarea></label>
+      <p class="hint" id="driver-hint">Nya förare är inaktiva tills du har kontrollerat legitimationen och aktiverat kontot.</p>
+      <p class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" value="cancel" formnovalidate>Avbryt</button>
+        <button class="btn btn-primary" value="save">Spara</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="vehicle-dialog">
+    <form method="dialog" id="vehicle-form" class="stack">
+      <h2 id="vehicle-dialog-title">Ny bil</h2>
+      <div class="row">
+        <label>Bilnummer <input name="car_number" type="number" min="1" required></label>
+        <label>Registreringsnummer <input name="registration" required placeholder="ABC123" autocapitalize="characters"></label>
+      </div>
+      <div class="row">
+        <label>Märke <input name="make" required></label>
+        <label>Modell <input name="model" required></label>
+      </div>
+      <div class="row">
+        <label>Typ
+          <select name="vehicle_class">
+            <option value="standard">Standard</option>
+            <option value="kombi">Kombi</option>
+            <option value="storbil">Storbil</option>
+            <option value="rullstol">Rullstolsanpassad</option>
+          </select>
+        </label>
+        <label>Passagerarplatser <input name="seats" type="number" min="1" max="16" value="4" required></label>
+      </div>
+      <div class="row">
+        <label>Färg <input name="color"></label>
+        <label>Taxameterns serienummer <input name="taximeter_serial"></label>
+      </div>
+      <p class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" value="cancel" formnovalidate>Avbryt</button>
+        <button class="btn btn-primary" value="save">Spara</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="staff-dialog">
+    <form method="dialog" id="staff-form" class="stack">
+      <h2>Nytt personalkonto</h2>
+      <label>Namn <input name="full_name" required minlength="2"></label>
+      <label>E-post <input name="email" type="email" required></label>
+      <label>Telefon <input name="phone" type="tel"></label>
+      <label>Roll
+        <select name="role">
+          <option value="operator">Trafikledare</option>
+          <option value="admin">Administratör</option>
+        </select>
+      </label>
+      <p class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" value="cancel" formnovalidate>Avbryt</button>
+        <button class="btn btn-primary" value="save">Skapa konto</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="reason-dialog">
+    <form method="dialog" id="reason-form" class="stack">
+      <h2 id="reason-title">Stäng av</h2>
+      <label>Anledning (sparas i händelseloggen) <input name="reason" maxlength="300" autofocus></label>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" value="cancel" formnovalidate>Avbryt</button>
+        <button class="btn btn-danger" value="ok" id="reason-ok">Stäng av</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="password-dialog">
+    <div class="stack">
+      <h2>Tillfälligt lösenord</h2>
+      <p id="password-for"></p>
+      <p class="temp-password" id="temp-password"></p>
+      <p class="hint">Lösenordet visas bara den här gången. Ge det till personen på ett säkert sätt. Hen måste byta det vid första inloggningen.</p>
+      <div class="dialog-actions">
+        <button class="btn btn-quiet" id="copy-password">Kopiera</button>
+        <button class="btn btn-primary" id="close-password">Klar</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="change-password-dialog">
+    <form id="change-password-form" class="stack">
+      <h2>Välj ett nytt lösenord</h2>
+      <p class="hint">Du loggade in med ett tillfälligt lösenord. Välj ett eget innan du fortsätter.</p>
+      <label>Nuvarande lösenord <input name="current_password" type="password" autocomplete="current-password" required></label>
+      <label>Nytt lösenord (minst 10 tecken) <input name="new_password" type="password" autocomplete="new-password" minlength="10" required></label>
+      <p class="form-error" role="alert"></p>
+      <div class="dialog-actions"><button class="btn btn-primary">Spara lösenord</button></div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>
