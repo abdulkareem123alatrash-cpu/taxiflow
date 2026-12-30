@@ -245,3 +245,17 @@ class RideEvent(Base):
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"))
     details: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+# ---------------------------------------------------------------------------
+# Step 4: settings that traffic control can change while the system runs
+# ---------------------------------------------------------------------------
+
+class SystemSetting(Base):
+    """One setting, such as whether automatic dispatch is on. Changes go to the audit log too."""
+    __tablename__ = "system_settings"
+
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))

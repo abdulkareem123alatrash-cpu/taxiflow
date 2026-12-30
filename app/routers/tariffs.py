@@ -46,7 +46,7 @@ def update_tariff(tariff_id: int, data: TariffUpdate, db: Session = Depends(get_
 def list_rides(status_filter: RideStatus | None = None, days: int = 7,
                db: Session = Depends(get_db), _: User = Depends(require_staff)):
     since = datetime.now(timezone.utc) - timedelta(days=max(1, min(days, 90)))
-    query = (select(Ride).options(joinedload(Ride.customer))
+    query = (select(Ride).options(joinedload(Ride.customer), joinedload(Ride.vehicle))
              .where(Ride.created_at >= since).order_by(Ride.pickup_at.desc()).limit(500))
     if status_filter:
         query = query.where(Ride.status == status_filter)
@@ -54,6 +54,7 @@ def list_rides(status_filter: RideStatus | None = None, days: int = 7,
     for ride in db.scalars(query):
         base = RideOut.model_validate(ride).model_dump()
         out.append(AdminRideOut(**base, customer_name=ride.customer.full_name,
-                                customer_phone=ride.customer.phone))
+                                customer_phone=ride.customer.phone,
+                                car_number=ride.vehicle.car_number if ride.vehicle else None))
         out[-1].vat_ore = pricing.vat_included(ride.price_ore)
     return out

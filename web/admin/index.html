@@ -86,6 +86,19 @@
             <p class="summary" id="ride-summary"></p>
           </div>
         </div>
+        <div class="dispatch-bar">
+          <label class="switch">
+            <input type="checkbox" id="auto-dispatch" role="switch">
+            <span class="switch-track" aria-hidden="true"></span>
+            <span><strong>Automatisk utdelning</strong><span class="sub" id="auto-state">Hämtar …</span></span>
+          </label>
+          <dl class="dispatch-stats">
+            <div><dt>Lediga bilar</dt><dd id="ds-free">–</dd></div>
+            <div><dt>Väntar på bil</dt><dd id="ds-waiting">–</dd></div>
+            <div><dt>Längsta väntan</dt><dd id="ds-wait">–</dd></div>
+            <div><dt>Förbokade senare</dt><dd id="ds-later">–</dd></div>
+          </dl>
+        </div>
         <div class="toolbar">
           <select id="ride-filter" aria-label="Visa">
             <option value="">Alla bokningar</option>

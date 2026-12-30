@@ -13,6 +13,8 @@ os.environ["DATABASE_URL"] = os.environ.get(
     "TEST_DATABASE_URL", f"sqlite:///{tempfile.gettempdir()}/taxiflow-test.db")
 os.environ["SECRET_KEY"] = "test-secret-that-is-long-enough-for-hs256"
 os.environ["BCRYPT_ROUNDS"] = "4"
+# Off by default in tests, so tests that dispatch by hand are not raced by the background job
+os.environ["AUTO_DISPATCH"] = "false"
 
 from fastapi.testclient import TestClient  # noqa: E402
 

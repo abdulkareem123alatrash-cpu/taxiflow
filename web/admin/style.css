@@ -126,3 +126,23 @@ dialog::backdrop { background: rgba(35, 38, 45, .5); }
 .assign-car:hover { border-color: var(--yellow-deep); background: #FFFBEB; }
 .assign-car .sub { margin-top: 2px; }
 .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 6px; }
+
+/* ---------- Automatic dispatch bar (Bokningar) ---------- */
+.dispatch-bar { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap;
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 18px; margin-bottom: 16px; }
+.switch { display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch-track { width: 46px; height: 26px; border-radius: 999px; background: #C9CCC5; position: relative; flex-shrink: 0; transition: background .15s; }
+.switch-track::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .15s; }
+.switch input:checked + .switch-track { background: var(--ok); }
+.switch input:checked + .switch-track::after { transform: translateX(20px); }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--asphalt); outline-offset: 2px; }
+.switch .sub.off { color: var(--bad); font-weight: 600; }
+.dispatch-stats { display: flex; gap: 28px; margin: 0; }
+.dispatch-stats div { min-width: 90px; }
+.dispatch-stats dt { color: var(--muted); font-size: .8rem; }
+.dispatch-stats dd { margin: 0; font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.dispatch-stats dd.warn { color: var(--warn); }
+.dispatch-stats dd.bad { color: var(--bad); }
+@media (prefers-reduced-motion: reduce) { .switch-track, .switch-track::after { transition: none; } }

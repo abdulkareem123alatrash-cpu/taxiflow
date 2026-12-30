@@ -381,7 +381,51 @@ const RIDE_STATUS = {
   cancelled: ["Avbokad", "off"], no_show: ["Uteblev", "bad"],
 };
 
+// ---------- Automatic dispatch: on/off and how it is going ----------
+
+function minutes(seconds) {
+  if (seconds < 60) return seconds ? "under 1 min" : "–";
+  return `${Math.round(seconds / 60)} min`;
+}
+
+function renderDispatch(st) {
+  $("#auto-dispatch").checked = st.auto_dispatch;
+  const state = $("#auto-state");
+  state.textContent = st.auto_dispatch
+    ? "På – varje bokning skickas till närmaste lediga bil"
+    : "Av – skicka bokningarna för hand med Skicka till bil";
+  state.classList.toggle("off", !st.auto_dispatch);
+  $("#ds-free").textContent = st.free_cars;
+  $("#ds-waiting").textContent = st.waiting_rides;
+  $("#ds-later").textContent = st.prebooked_later;
+  const wait = $("#ds-wait");
+  wait.textContent = minutes(st.longest_wait_s);
+  wait.className = st.longest_wait_s >= 600 ? "bad" : st.longest_wait_s >= 300 ? "warn" : "";
+}
+
+async function loadDispatch() {
+  renderDispatch(await api("/api/dispatch/status"));
+}
+
+$("#auto-dispatch").addEventListener("change", async (e) => {
+  const on = e.target.checked;
+  if (!on && !confirm("Stänga av automatisk utdelning? Nya bokningar måste då skickas till bilarna för hand.")) {
+    e.target.checked = true;
+    return;
+  }
+  try {
+    renderDispatch(await api("/api/dispatch/settings", { method: "PUT", body: { auto_dispatch: on } }));
+    toast(on ? "Automatisk utdelning är på." : "Automatisk utdelning är av. Skicka bokningarna för hand.");
+  } catch (err) {
+    e.target.checked = !on;
+    toast(err.message, true);
+  }
+});
+
+setInterval(() => { if (token && !$("#tab-rides").hidden) loadDispatch().catch(() => {}); }, 15000);
+
 async function loadRides() {
+  loadDispatch().catch(() => {});
   const filter = $("#ride-filter").value;
   const rides = await api(`/api/admin/rides${filter ? `?status_filter=${filter}` : ""}`);
   if (!filter) {
@@ -396,7 +440,8 @@ async function loadRides() {
       el("td", {}, fmtDateTime.format(new Date(r.pickup_at)), el("span", { class: "sub" }, r.is_prebooked ? "Förbokad" : "Direkt")),
       el("td", {}, r.customer_name, el("span", { class: "sub" }, r.customer_phone)),
       el("td", { class: "details" }, r.pickup_address, el("span", { class: "sub" }, `till ${r.dropoff_address}`)),
-      el("td", {}, CLASS_NAMES[r.vehicle_class], el("span", { class: "sub" }, `${r.passengers} pers.`)),
+      el("td", {}, r.car_number ? el("strong", {}, `Bil ${r.car_number}`) : CLASS_NAMES[r.vehicle_class],
+        el("span", { class: "sub" }, `${r.car_number ? CLASS_NAMES[r.vehicle_class] + ", " : ""}${r.passengers} pers.`)),
       el("td", { class: "num" }, kr(r.price_ore), el("span", { class: "sub" }, `${(r.distance_m / 1000).toFixed(1)} km`)),
       el("td", {}, badge(text, kind)),
       el("td", {}, el("div", { class: "actions" },
@@ -456,9 +501,11 @@ function connectLive() {
   let timer;
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
-    if (m.type === "ride.updated" && !$("#tab-rides").hidden) {
+    if ($("#tab-rides").hidden) return;
+    if (m.type === "dispatch.status") renderDispatch(m.status);
+    if (["ride.updated", "shift.updated", "shift.ended"].includes(m.type)) {
       clearTimeout(timer);
-      timer = setTimeout(() => loadRides().catch(() => {}), 300);    // many updates at once -> one reload
+      timer = setTimeout(() => loadRides().catch(() => {}), 400);    // many updates at once -> one reload
     }
   };
   ws.onclose = () => { ws = null; if (token) setTimeout(connectLive, 3000); };
@@ -564,9 +611,11 @@ const ACTIONS = {
   "tariff.updated": "Ändrade taxa",
   "shift.started": "Startade körpass", "shift.ended": "Avslutade körpass",
   "ride.dispatched_manually": "Skickade resa till bil",
+  "dispatch.auto_on": "Slog på automatisk utdelning",
+  "dispatch.auto_off": "Stängde av automatisk utdelning",
 };
 
-const ENTITIES = { driver: "Förare", vehicle: "Bil", user: "Konto", ride: "Resa", tariff: "Taxa", shift: "Körpass" };
+const ENTITIES = { driver: "Förare", vehicle: "Bil", user: "Konto", ride: "Resa", tariff: "Taxa", shift: "Körpass", setting: "Inställning" };
 
 function describe(details) {
   const parts = [];

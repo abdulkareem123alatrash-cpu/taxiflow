@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     company_name: str = "TaxiFlow Demo AB"
     company_org_nr: str = "559000-0000"
 
+    # Automatic dispatch when the database has no saved choice yet (traffic control can switch it)
+    auto_dispatch: bool = True
+
     # Route distance/time for quotes: "estimate" (offline) or "osrm" (real roads)
     router: str = "estimate"
     osrm_url: str = "https://router.project-osrm.org"

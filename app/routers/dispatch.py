@@ -1,18 +1,19 @@
 """
 Traffic control: which cars are working, and sending rides to them by hand.
 
-Automatic dispatch comes in step 4. Manual dispatch stays as the fallback
-for when the automation is switched off or not working.
+Automatic dispatch (app/dispatcher.py) can be switched on and off here.
+Manual dispatch stays as the fallback for when it is off or not working.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from .. import audit, rides
+from .. import audit, dispatcher, rides
 from ..db import get_db
 from ..models import Ride, RideEvent, Shift, User
-from ..schemas import AssignRide, CancelRide
+from ..realtime import hub
+from ..schemas import AssignRide, CancelRide, DispatchSettings
 from ..security import require_staff
 
 router = APIRouter(prefix="/api/dispatch", tags=["Trafikledning"])
@@ -23,6 +24,23 @@ def working_cars(db: Session = Depends(get_db), _: User = Depends(require_staff)
     shifts = db.scalars(select(Shift).options(joinedload(Shift.driver), joinedload(Shift.vehicle))
                         .where(Shift.ended_at.is_(None)).order_by(Shift.started_at)).unique().all()
     return [rides.shift_payload(s) for s in shifts]
+
+
+@router.get("/status")
+def dispatch_status(db: Session = Depends(get_db), _: User = Depends(require_staff)):
+    """Is automatic dispatch on, how many cars are free and how many rides are waiting."""
+    return dispatcher.status(db)
+
+
+@router.put("/settings")
+def change_settings(data: DispatchSettings, db: Session = Depends(get_db), staff: User = Depends(require_staff)):
+    """Switch automatic dispatch on or off. Written to the audit log."""
+    dispatcher.set_enabled(db, data.auto_dispatch, staff)
+    result = dispatcher.status(db)
+    hub.publish_from_thread("staff", {"type": "dispatch.status", "status": result})
+    if data.auto_dispatch:
+        rides.dispatch_bell.ring()      # start working through the queue at once
+    return result
 
 
 def get_ride(db: Session, ride_id: int) -> Ride:

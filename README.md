@@ -13,8 +13,9 @@ A portfolio project built step by step with FastAPI and PostgreSQL. The taxi com
 | **Pricing and customer app** | Customers | ✅ Fixed price before booking, book now or later, cancel, price list |
 | **Driver app** | Drivers | ✅ Shifts, ride offers with a 30-second timer, live GPS position, receipts |
 | **Real-time updates** | Everyone | ✅ WebSockets: the customer follows the car on the map, admin sees bookings change live |
-| **Automatic dispatch** | The system | 🔜 Sends each booking to the best available car |
-| **Traffic control** | Operators | 🟡 Manual dispatch is in (step 3); live map and alarms come in step 5 |
+| **Automatic dispatch** | The system | ✅ Sends each booking to the best free car in under a second, explains every choice |
+| **Simulator** | Demo and testing | ✅ Taxis driving in Sundsvall and customers booking, all through the real API |
+| **Traffic control** | Operators | 🟡 Manual dispatch and an on/off switch for automatic dispatch; live map and alarms come in step 5 |
 | **Statistics** | The company | 🔜 Rides per hour, waiting times, revenue |
 
 ### Roadmap
@@ -22,7 +23,7 @@ A portfolio project built step by step with FastAPI and PostgreSQL. The taxi com
 - [x] **Step 1 – Database, accounts and admin**
 - [x] **Step 2 – Pricing engine and customer booking**
 - [x] **Step 3 – Driver app and real-time updates (WebSockets)**
-- [ ] Step 4 – Automatic dispatch and a simulator with cars driving in Västernorrland
+- [x] **Step 4 – Automatic dispatch and a simulator with cars driving in Västernorrland**
 - [ ] Step 5 – Traffic control, monitoring and fallback to manual dispatch
 - [ ] Step 6 – Statistics dashboard
 
@@ -91,6 +92,42 @@ booked ──offer──> assigned ──accept──> accepted ──> arrived 
 
 **Upgrades without losing data:** new columns are added to an existing database at start-up, so step 1–2 data keeps working.
 
+## Step 4: what is built
+
+**Automatic dispatch** ([`app/dispatcher.py`](app/dispatcher.py)) – every booking is offered to the best free car, usually within a second of booking.
+
+How the best car is chosen:
+1. **Only cars that can take the ride:** on a shift, free, the right class, enough seats, a driver whose licence is still valid, and a GPS position from the last two minutes.
+2. **Not a car that just said no:** a car that declined the ride, or let the offer run out, is not asked again for five minutes.
+3. **Nearest in time wins:** the estimated driving time to the customer.
+4. **Fairness:** each minute a car has been waiting for a ride counts as 20 seconds nearer, at most 5 minutes. A car that has waited half an hour at the rank beats one that just finished a ride a minute nearer, but never a car that is much nearer.
+5. **Not too far:** no car more than 40 minutes away, so the customer waits for a nearer car instead.
+
+```
+new booking ─┐                                        ┌─> accepted ─> driving
+car is free ─┼─> doorbell ─> dispatcher ─> offer (30 s) ┤
+offer "no"  ─┘   (or every 3 s)                       └─> no / no answer ─> next car
+```
+
+- **Rides booked for later** are dispatched 15 minutes before pickup.
+- **Every offer is saved with its reasons:** driving time, fairness bonus, and how many cars were considered. Traffic control can always answer "why did that car get the ride?".
+- **No double offers:** each car gets at most one offer per round, and the ride and the car are locked in the database while the offer is made. A customer cancelling, or a traffic controller sending the ride by hand at the same moment, can't collide with it.
+- **A doorbell instead of waiting:** a new booking, a freed car or a declined offer wakes the dispatcher at once. Otherwise it runs every 3 seconds.
+- **On/off switch** in admin under *Bokningar*, with free cars, waiting rides and the longest wait shown live. Switching it off or on is written to the audit log. When it is off, bookings are sent by hand with *Skicka till bil*. This is the base for the fallback mode in step 5.
+
+**Simulator** ([`app/simulator.py`](app/simulator.py)) – a taxi company in miniature, for demos and load testing.
+
+```bash
+python -m app.simulator                                   # 8 cars, 30 bookings an hour, 3× speed
+python -m app.simulator --cars 12 --bookings-per-hour 120 --speed 5
+```
+
+- **Cars:** each simulated car logs in as a demo driver, starts a shift and sends its GPS position. Most offers get a yes, some a no, a few no answer at all, so offers time out and go to the next car. A car drives to the customer, waits, drives the trip and finishes it, then waits at a taxi rank near a popular place, and sometimes takes a break.
+- **Customers:** simulated customers get a price and book trips around Sundsvall, to Midlanda airport and nearby towns. Some book for later, some need a larger car or a wheelchair car, and now and then one cancels.
+- **The real API:** everything goes through the same API as the apps, so you watch the real system working: the admin, the receipts and the customer app all update live.
+- **Stopping:** *Ctrl+C* stops new bookings and lets the cars finish their rides before they end their shifts. A summary shows bookings, offers, declines and the average time from booking until a car said yes.
+- **Limitation:** cars drive in straight lines (no road map), and `--speed` makes them faster than real life.
+
 ## Tech
 
 | Part | Choice |
@@ -100,7 +137,7 @@ booked ──offer──> assigned ──accept──> accepted ──> arrived 
 | Auth | JWT bearer tokens, bcrypt password hashes, role-based access |
 | Real time | WebSockets (FastAPI), with channels per user and for staff |
 | Frontend | Plain HTML/CSS/JavaScript; customer and driver apps are installable PWAs with a Leaflet + OpenStreetMap map |
-| Tests | pytest – 80 tests, run against PostgreSQL in GitHub Actions on every push |
+| Tests | pytest – 109 tests, run against PostgreSQL in GitHub Actions on every push |
 | Running | Docker and Docker Compose |
 
 ```
@@ -115,6 +152,9 @@ app/
 ├── pricing.py      tariffs, comparison price, signed quotes
 ├── geo.py          service area, popular places, route distance and time
 ├── rides.py        ride status rules, offers, receipts
+├── dispatcher.py   automatic dispatch: which car gets which ride
+├── wakeup.py       wakes the dispatcher at once when something changes
+├── simulator.py    simulated cars and customers using the API
 ├── realtime.py     WebSocket hub
 ├── cli.py          create-admin, seed-demo, seed-tariffs
 └── routers/        auth, drivers, vehicles, staff, tariffs, customer, driver, dispatch, realtime
@@ -137,6 +177,7 @@ uvicorn app.main:app --reload
 
 - Customer app: http://127.0.0.1:8000/app/
 - Driver app: http://127.0.0.1:8000/driver/ (log in as a demo driver, turn on *Testläge* in the menu)
+- Simulator: in a second window, `python -m app.simulator`, then watch *Bokningar* in admin
 - Admin: http://127.0.0.1:8000/admin/
 - API documentation (try every endpoint in the browser): http://127.0.0.1:8000/docs
 
@@ -165,6 +206,8 @@ To run them against PostgreSQL, set `TEST_DATABASE_URL`, for example
 - **The token is re-checked against the database on every request**, so deactivation does not have to wait for the token to expire.
 - **Passwords are never shown twice or stored in plain text.**
 - **Every change goes through the audit log**, because a taxi company must be able to answer "who changed what, and why?".
+- **Dispatch you can explain:** a simple, readable rule (nearest in time, a capped fairness bonus) instead of a black box, and every offer saved with its reasons.
+- **Automation with a manual fallback:** traffic control can always switch automatic dispatch off and send rides by hand.
 - **The server refuses to start in production** without a real `SECRET_KEY` of at least 32 characters.
 
 ## Swedish taxi rules this system respects

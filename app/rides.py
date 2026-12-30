@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from . import geo, pricing
 from .models import Ride, RideEvent, RideStatus, Shift, ShiftStatus, User, VehicleClass
 from .realtime import hub
+from .wakeup import dispatch_bell
 
 OFFER_SECONDS = 30                      # time the driver has to answer an offer
 ACTIVE = (RideStatus.accepted, RideStatus.arrived, RideStatus.on_trip)
@@ -87,10 +88,12 @@ def notify(ride: Ride, shift: Shift | None = None) -> None:
     hub.publish_from_thread("staff", payload)
     if ride.driver_id:
         hub.publish_from_thread(f"user:{ride.driver_id}", payload)
+    dispatch_bell.ring()          # a new or freed ride: let the dispatcher look at once
 
 
 def notify_shift(shift: Shift) -> None:
     hub.publish_from_thread("staff", {"type": "shift.updated", "shift": shift_payload(shift)})
+    dispatch_bell.ring()          # a car may have become free
 
 
 def record(db: Session, ride: Ride, kind: str, actor: User | None = None,
@@ -113,8 +116,9 @@ def current_ride(db: Session, shift: Shift) -> Ride | None:
 
 # ---------- Changes ----------
 
-def offer(db: Session, ride: Ride, shift: Shift, actor: User | None = None) -> None:
-    """Offer a booked ride to a free car. The driver has OFFER_SECONDS to answer."""
+def offer(db: Session, ride: Ride, shift: Shift, actor: User | None = None, details: dict | None = None) -> None:
+    """Offer a booked ride to a free car. The driver has OFFER_SECONDS to answer.
+    actor = the traffic controller for a manual offer, None for the automatic dispatcher."""
     if ride.status != RideStatus.booked:
         raise RideError("Bara bokade resor som väntar på bil kan skickas.")
     if shift.ended_at is not None or shift.status != ShiftStatus.available:
@@ -129,7 +133,7 @@ def offer(db: Session, ride: Ride, shift: Shift, actor: User | None = None) -> N
     ride.assigned_at = now()
     ride.offer_expires_at = ride.assigned_at + timedelta(seconds=OFFER_SECONDS)
     set_shift_status(shift, ShiftStatus.offered)
-    record(db, ride, "offered", actor, shift, manual=actor is not None)
+    record(db, ride, "offered", actor, shift, manual=actor is not None, **(details or {}))
     db.commit()
     db.refresh(ride)
     notify(ride, shift)

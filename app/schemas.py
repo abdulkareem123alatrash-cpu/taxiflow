@@ -247,6 +247,7 @@ class RideOut(ORM):
 class AdminRideOut(RideOut):
     customer_name: str
     customer_phone: str
+    car_number: int | None = None       # the car that has (or is offered) the ride
 
 
 class CancelRide(BaseModel):
@@ -332,3 +333,9 @@ class Receipt(BaseModel):
     vat_rate_percent: int
     vat_ore: int
     price_type: str
+
+
+# ---------- Step 4: automatic dispatch ----------
+
+class DispatchSettings(BaseModel):
+    auto_dispatch: bool
