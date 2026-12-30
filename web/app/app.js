@@ -75,6 +75,8 @@ const icons = {
   dropoff: L.divIcon({ className: "", html: '<div class="pin pin-to"></div>', iconSize: [22, 22], iconAnchor: [11, 11] }),
 };
 const markers = { pickup: null, dropoff: null };
+// The map shares the screen with the sheet; tell Leaflet when its size changes
+if ("ResizeObserver" in window) new ResizeObserver(() => map.invalidateSize()).observe(document.getElementById("map"));
 let line = null;
 
 function drawMap() {
@@ -324,6 +326,7 @@ async function book() {
       ? `Vi hämtar dig ${dayFmt.format(new Date(ride.pickup_at))} vid ${ride.pickup_address}. Fast pris ${kr(ride.price_ore)}.`
       : `Vi letar upp närmaste lediga bil till ${ride.pickup_address}. Fast pris ${kr(ride.price_ore)}.`;
     $("#booked-dialog").showModal();
+    if (!ride.is_prebooked) loadActive();
     setPoint("dropoff", null);
     $("#note").value = "";
     state.selected = null;
@@ -335,7 +338,7 @@ async function book() {
   }
 }
 
-$("#booked-ok").addEventListener("click", () => { $("#booked-dialog").close(); location.hash = "#resor"; });
+$("#booked-ok").addEventListener("click", () => { $("#booked-dialog").close(); });
 
 // ---------- Account ----------
 
@@ -356,6 +359,8 @@ $("#account-close").addEventListener("click", () => { state.pendingBooking = fal
 async function afterLogin(accessToken, role) {
   if (role !== "customer") { throw new Error("Det här kontot är inte ett kundkonto."); }
   saveToken(accessToken);
+  connect();
+  loadActive();
   $("#account-dialog").close();
   toast("Du är inloggad.");
   if (state.pendingBooking) { state.pendingBooking = false; book(); }
@@ -381,7 +386,7 @@ for (const [formId, handler] of [
 }
 
 $("#nav-account").addEventListener("click", () => {
-  if (token) { saveToken(null); toast("Du är utloggad."); location.hash = "#boka"; }
+  if (token) { saveToken(null); if (ws) ws.close(); renderLive(null); toast("Du är utloggad."); location.hash = "#boka"; }
   else openAccount("login");
 });
 
@@ -419,6 +424,11 @@ async function loadRides() {
       const st = document.createElement("span"); st.className = `status status-${r.status}`; st.textContent = STATUS[r.status] || r.status;
       const info = document.createElement("span"); info.textContent = `${CLASSES[r.vehicle_class].name}, varav moms ${kr(r.vat_ore)}`;
       foot.append(st, info);
+      if (r.status === "completed") {
+        const receipt = document.createElement("button"); receipt.className = "btn btn-small"; receipt.textContent = "Kvitto";
+        receipt.addEventListener("click", () => showReceipt(r.id));
+        foot.append(receipt);
+      }
       if (["booked", "assigned", "accepted"].includes(r.status)) {
         const cancel = document.createElement("button"); cancel.className = "btn btn-small"; cancel.textContent = "Avboka";
         cancel.addEventListener("click", async () => {
@@ -465,6 +475,145 @@ async function loadPrices() {
   }));
 }
 
+// ---------- The ride in progress (live) ----------
+
+let liveRide = null, carMarker = null;
+const carIcon = L.divIcon({ className: "", html: '<div class="car-pin">🚕</div>', iconSize: [30, 30], iconAnchor: [15, 15] });
+const LIVE_TEXT = {
+  booked: ["Vi letar efter en bil", "Du får besked så fort en förare har tackat ja."],
+  assigned: ["Vi letar efter en bil", "En förare har fått din resa."],
+  accepted: ["Bilen är på väg", ""],
+  arrived: ["Bilen är framme", "Din taxi väntar vid upphämtningsplatsen."],
+  on_trip: ["Trevlig resa!", ""],
+  completed: ["Framme! Tack för resan", "Ditt kvitto är klart."],
+  cancelled: ["Resan är avbokad", ""],
+  no_show: ["Föraren hittade dig inte", "Resan är avslutad. Kontakta oss om något blev fel."],
+};
+
+function renderLive(ride, position) {
+  liveRide = ride;
+  const box = $("#live");
+  if (!ride) { box.hidden = true; removeCar(); return; }
+  const [title, sub] = LIVE_TEXT[ride.status] || [ride.status, ""];
+  $("#live-title").textContent = title;
+  let subText = sub;
+  if (ride.status === "accepted" && ride.driver) subText = `${ride.driver.first_name} kör bil ${ride.vehicle.car_number} och hämtar dig vid ${ride.pickup_address}.`;
+  if (ride.status === "on_trip") subText = `På väg till ${ride.dropoff_address}.`;
+  $("#live-sub").textContent = subText;
+  const hasCar = ride.vehicle && ["accepted", "arrived", "on_trip"].includes(ride.status);
+  $("#live-car").hidden = !hasCar;
+  if (hasCar) {
+    $("#live-plate").textContent = ride.vehicle.registration;
+    $("#live-car-text").textContent = `${ride.vehicle.color ? ride.vehicle.color.toLowerCase() + " " : ""}${ride.vehicle.make} ${ride.vehicle.model}`;
+  }
+  setEta(ride.status === "accepted" ? ride.eta_s : null);
+  $("#live-cancel").hidden = !["booked", "assigned", "accepted"].includes(ride.status);
+  $("#live-receipt").hidden = ride.status !== "completed";
+  $("#live-close").hidden = !["completed", "cancelled", "no_show"].includes(ride.status);
+  box.hidden = false;
+  showMeetingPoint(ride);
+  if (position && hasCar) moveCar(position.lat, position.lon);
+  if (!hasCar) removeCar();
+}
+
+function setEta(seconds) {
+  const eta = $("#live-eta");
+  eta.hidden = !seconds;
+  if (seconds) eta.textContent = `${Math.max(1, Math.round(seconds / 60))} min`;
+}
+
+function moveCar(lat, lon) {
+  if (!carMarker) carMarker = L.marker([lat, lon], { icon: carIcon, zIndexOffset: 1000, title: "Din taxi" }).addTo(map);
+  else carMarker.setLatLng([lat, lon]);
+  if (liveRide && liveRide.status !== "on_trip") {
+    // The live card makes the sheet taller and the map shorter: measure first
+    map.invalidateSize();
+    map.fitBounds(L.latLngBounds([[lat, lon], [liveRide.pickup_lat, liveRide.pickup_lon]]),
+      { paddingTopLeft: [40, 40], paddingBottomRight: [40, 60], maxZoom: 16 });
+  }
+}
+function removeCar() {
+  if (carMarker) { map.removeLayer(carMarker); carMarker = null; }
+  if (meetMarker) { map.removeLayer(meetMarker); meetMarker = null; }
+}
+/** Where the car picks you up, kept on the map while you wait, whatever the form shows. */
+let meetMarker = null;
+function showMeetingPoint(ride) {
+  const show = ["assigned", "accepted", "arrived"].includes(ride.status);
+  if (!show) { if (meetMarker) { map.removeLayer(meetMarker); meetMarker = null; } return; }
+  if (!meetMarker) meetMarker = L.marker([ride.pickup_lat, ride.pickup_lon], { icon: icons.pickup, zIndexOffset: 500, title: "Här hämtas du" }).addTo(map);
+  else meetMarker.setLatLng([ride.pickup_lat, ride.pickup_lon]);
+}
+
+async function loadActive() {
+  if (!token) return renderLive(null);
+  try {
+    const ride = await api("/api/rides/active", { auth: true });
+    renderLive(ride, ride?.vehicle_position);
+  } catch { /* shown again on the next update */ }
+}
+
+$("#live-cancel").addEventListener("click", async () => {
+  if (!liveRide || !confirm("Vill du avboka resan?")) return;
+  try {
+    await api(`/api/rides/${liveRide.id}/cancel`, { method: "POST", auth: true, body: {} });
+    toast("Resan är avbokad.");
+  } catch (err) { toast(err.message); }
+  loadActive();
+});
+$("#live-close").addEventListener("click", () => renderLive(null));
+$("#live-receipt").addEventListener("click", () => showReceipt(liveRide.id));
+
+// ---------- Receipt ----------
+
+async function showReceipt(rideId) {
+  try {
+    const r = await api(`/api/rides/${rideId}/receipt`, { auth: true });
+    const rows = [
+      ["Kvittonummer", r.receipt_number], ["Företag", `${r.company_name}, org.nr ${r.company_org_nr}`],
+      ["Från", r.pickup_address], ["Till", r.dropoff_address],
+      ["Start", dayFmt.format(new Date(r.started_at))], ["Slut", dayFmt.format(new Date(r.completed_at))],
+      ["Körd sträcka", `${(r.distance_m / 1000).toLocaleString("sv-SE", { maximumFractionDigits: 1 })} km`],
+      ["Restid", `${Math.max(1, Math.round(r.duration_s / 60))} min`],
+      ["Bil", `${r.car_number}, ${r.vehicle_registration}`], ["Förarnummer", r.driver_number],
+      ["Pris", r.price_type], ["Varav moms " + r.vat_rate_percent + " %", kr(r.vat_ore)], ["Att betala", kr(r.price_ore)],
+    ];
+    $("#receipt-body").replaceChildren(...rows.flatMap(([k, v], i) => {
+      const dt = document.createElement("dt"); dt.textContent = k;
+      const dd = document.createElement("dd"); dd.textContent = v;
+      if (i === rows.length - 1) dd.className = "total";
+      return [dt, dd];
+    }));
+    $("#receipt-dialog").showModal();
+  } catch (err) { toast(err.message); }
+}
+$("#receipt-close").addEventListener("click", () => $("#receipt-dialog").close());
+$("#receipt-print").addEventListener("click", () => window.print());
+
+// ---------- Live updates over WebSocket ----------
+
+let ws = null, retry = 1000;
+function connect() {
+  if (!token || ws) return;
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+  ws.onopen = () => { retry = 1000; loadActive(); };
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === "ride.updated") {
+      const was = liveRide?.status;
+      renderLive(m.ride, m.ride.vehicle_position);
+      if (m.ride.status === "accepted" && was !== "accepted") toast("En förare har tackat ja – bilen är på väg!");
+      if (m.ride.status === "arrived") { toast("Din taxi är framme!"); if (navigator.vibrate) navigator.vibrate(300); }
+      if (!$("#view-resor").hidden) loadRides();
+    } else if (m.type === "vehicle.position" && liveRide && m.ride_id === liveRide.id) {
+      moveCar(m.lat, m.lon);
+      if (m.eta_s) setEta(m.eta_s);
+    }
+  };
+  ws.onclose = () => { ws = null; if (token) setTimeout(connect, retry); retry = Math.min(retry * 2, 30000); };
+}
+setInterval(() => { if (ws?.readyState === 1) ws.send("ping"); }, 25000);
+
 // ---------- Views ----------
 
 function route() {
@@ -482,6 +631,7 @@ api("/api/places").then((p) => (state.places = p)).catch(() => {});
 updateAccountUi();
 setPassengers(1);
 route();
+if (token) { connect(); loadActive(); }
 
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js").catch(() => { /* the app works without it */ });

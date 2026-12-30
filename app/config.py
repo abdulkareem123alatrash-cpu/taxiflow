@@ -20,6 +20,10 @@ class Settings(BaseSettings):
 
     production: bool = False
 
+    # Shown on receipts (invented demo company – change for real use)
+    company_name: str = "TaxiFlow Demo AB"
+    company_org_nr: str = "559000-0000"
+
     # Route distance/time for quotes: "estimate" (offline) or "osrm" (real roads)
     router: str = "estimate"
     osrm_url: str = "https://router.project-osrm.org"

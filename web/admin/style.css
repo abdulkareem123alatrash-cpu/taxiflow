@@ -118,3 +118,11 @@ dialog::backdrop { background: rgba(35, 38, 45, .5); }
   .content { padding: 20px 12px; }
   .panel-head { flex-wrap: wrap; align-items: flex-start; }
 }
+
+/* Manual dispatch */
+.assign-list { display: grid; gap: 8px; max-height: 360px; overflow-y: auto; }
+.assign-car { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--line);
+              border-radius: var(--radius); background: var(--surface); font: inherit; text-align: left; cursor: pointer; width: 100%; }
+.assign-car:hover { border-color: var(--yellow-deep); background: #FFFBEB; }
+.assign-car .sub { margin-top: 2px; }
+.live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 6px; }

@@ -74,6 +74,32 @@ h2 { font-size: 1.2rem; margin: 0; }
 
 .error { background: #FDE8E6; color: var(--bad); border-radius: 10px; padding: 10px 12px; font-size: .92rem; margin: 12px 0 0; }
 
+/* ---------- Live ride card ---------- */
+.live { background: var(--asphalt); color: #fff; border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; }
+.live-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.live-title { font-weight: 800; font-size: 1.1rem; margin: 0; }
+.live-sub { margin: 2px 0 0; color: #C9CDD3; font-size: .92rem; }
+.live-eta { background: var(--yellow); color: var(--asphalt); font-weight: 800; border-radius: 10px; padding: 6px 10px; white-space: nowrap; }
+.live-car { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: .92rem; color: #E4E6E9; }
+.plate { background: #fff; color: var(--asphalt); font-weight: 800; letter-spacing: .08em; border-radius: 4px; padding: 2px 8px;
+         border-left: 7px solid #1F4FA8; font-size: .9rem; }
+.live-actions { display: flex; gap: 8px; margin-top: 12px; }
+.live-actions .btn-small { background: transparent; color: #fff; border-color: #4A4F58; }
+.live-actions .btn-small:hover { background: #31353D; }
+.car-pin { width: 30px; height: 30px; border-radius: 8px; background: var(--yellow); border: 3px solid var(--asphalt);
+           display: grid; place-items: center; font-size: 15px; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+
+/* ---------- Receipt ---------- */
+.receipt dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 0 0 16px; font-size: .95rem; }
+.receipt dt { color: var(--muted); }
+.receipt dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.receipt dd.total { font-weight: 800; font-size: 1.15rem; }
+@media print {
+  body > *:not(#receipt-dialog) { display: none !important; }
+  #receipt-dialog { position: static; box-shadow: none; }
+  #receipt-print, #receipt-close { display: none; }
+}
+
 /* ---------- Price options ---------- */
 #quote { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px; }
 .trip-facts { margin: 0 0 10px; color: var(--muted); font-size: .9rem; }

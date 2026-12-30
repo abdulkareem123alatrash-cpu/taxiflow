@@ -10,7 +10,7 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-from .models import RideStatus, Role, TariffPeriod, VehicleClass
+from .models import RideStatus, Role, ShiftStatus, TariffPeriod, VehicleClass
 
 # Swedish plates: ABC123, or the newer ABC12D
 REG_RE = re.compile(r"^[A-Z]{3}\d{2}[A-Z0-9]$")
@@ -270,3 +270,65 @@ class TariffUpdate(BaseModel):
     per_km_ore: int = Field(ge=0, le=100_000)
     per_minute_ore: int = Field(ge=0, le=100_000)
     minimum_fare_ore: int = Field(ge=0, le=500_000)
+
+
+# ---------------------------------------------------------------------------
+# Step 3: drivers' shifts, positions and receipts
+# ---------------------------------------------------------------------------
+
+class ShiftStart(BaseModel):
+    vehicle_id: int
+
+
+class ShiftStatusChange(BaseModel):
+    status: ShiftStatus
+
+    @field_validator("status")
+    @classmethod
+    def driver_settable(cls, value: ShiftStatus) -> ShiftStatus:
+        if value not in (ShiftStatus.available, ShiftStatus.on_break):
+            raise ValueError("Välj Ledig eller Rast.")
+        return value
+
+
+class Position(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    heading: float | None = Field(default=None, ge=0, le=360)
+    speed_kmh: float | None = Field(default=None, ge=0, le=300)
+
+
+class AvailableVehicle(ORM):
+    id: int
+    car_number: int
+    registration: str
+    make: str
+    model: str
+    color: str
+    vehicle_class: VehicleClass
+    seats: int
+
+
+class AssignRide(BaseModel):
+    shift_id: int
+
+
+class Receipt(BaseModel):
+    receipt_number: str
+    company_name: str
+    company_org_nr: str
+    ride_id: int
+    pickup_address: str
+    dropoff_address: str
+    started_at: datetime
+    completed_at: datetime
+    distance_m: int
+    duration_s: int
+    vehicle_registration: str
+    car_number: int
+    driver_number: int
+    vehicle_class: VehicleClass
+    price_ore: int
+    vat_rate_percent: int
+    vat_ore: int
+    price_type: str

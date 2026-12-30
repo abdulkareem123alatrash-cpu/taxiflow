@@ -1,6 +1,6 @@
 // Service worker: keeps the app's own files so it opens fast and can be installed.
 // Prices, bookings and maps always come fresh from the network.
-const CACHE = "taxiflow-app-v1";
+const CACHE = "taxiflow-app-v3";
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "vendor/leaflet/leaflet.js", "vendor/leaflet/leaflet.css", "icons/icon-192.png"];
 

@@ -90,13 +90,15 @@
           <select id="ride-filter" aria-label="Visa">
             <option value="">Alla bokningar</option>
             <option value="booked">Väntar på bil</option>
+            <option value="accepted">Bil på väg</option>
+            <option value="on_trip">Pågår</option>
             <option value="cancelled">Avbokade</option>
             <option value="completed">Klara</option>
           </select>
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Hämtning</th><th>Kund</th><th>Från och till</th><th>Bil</th><th class="num">Pris</th><th>Status</th></tr></thead>
+            <thead><tr><th>Hämtning</th><th>Kund</th><th>Från och till</th><th>Bil</th><th class="num">Pris</th><th>Status</th><th><span class="sr">Åtgärder</span></th></tr></thead>
             <tbody id="ride-rows"></tbody>
           </table>
         </div>
@@ -210,6 +212,15 @@
         <button class="btn btn-primary" value="save">Spara</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="assign-dialog">
+    <div class="stack">
+      <h2 id="assign-title">Skicka till bil</h2>
+      <p class="hint">Lediga bilar av rätt typ. Föraren har 30 sekunder på sig att acceptera.</p>
+      <div class="assign-list" id="assign-list"></div>
+      <div class="dialog-actions"><button class="btn btn-quiet" id="assign-close">Stäng</button></div>
+    </div>
   </dialog>
 
   <dialog id="tariff-dialog">

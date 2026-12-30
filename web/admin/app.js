@@ -124,6 +124,7 @@ async function start() {
     $("#app-view").hidden = false;
     if (me.must_change_password) $("#change-password-dialog").showModal();
     openTab(location.hash.slice(1) || "drivers");
+    connectLive();
   } catch {
     showLogin();
   }
@@ -137,6 +138,7 @@ function showLogin() {
 function logout() {
   token = null;
   sessionStorage.removeItem("token");
+  if (ws) ws.close();
   showLogin();
 }
 
@@ -397,10 +399,69 @@ async function loadRides() {
       el("td", {}, CLASS_NAMES[r.vehicle_class], el("span", { class: "sub" }, `${r.passengers} pers.`)),
       el("td", { class: "num" }, kr(r.price_ore), el("span", { class: "sub" }, `${(r.distance_m / 1000).toFixed(1)} km`)),
       el("td", {}, badge(text, kind)),
+      el("td", {}, el("div", { class: "actions" },
+        r.status === "booked" ? el("button", { class: "btn btn-primary btn-small", onclick: () => openAssign(r) }, "Skicka till bil") : null,
+        ["booked", "assigned", "accepted", "arrived"].includes(r.status)
+          ? el("button", { class: "btn btn-quiet btn-small", onclick: () => cancelRide(r) }, "Avboka") : null,
+      )),
     );
   });
   $("#ride-rows").replaceChildren(...(rows.length ? rows :
-    [el("tr", { class: "empty-row" }, el("td", { colspan: 6 }, "Inga bokningar."))]));
+    [el("tr", { class: "empty-row" }, el("td", { colspan: 7 }, "Inga bokningar."))]));
+}
+
+const FITS = { standard: ["standard", "kombi"], kombi: ["kombi"], storbil: ["storbil"], rullstol: ["rullstol"] };
+
+async function openAssign(ride) {
+  const shifts = await api("/api/dispatch/shifts");
+  const free = shifts.filter((s) => s.status === "available" && FITS[ride.vehicle_class].includes(s.vehicle_class));
+  const distance = (s) => (s.lat == null ? Infinity
+    : Math.hypot((s.lat - ride.pickup_lat) * 111, (s.lon - ride.pickup_lon) * 52));     // rough km in Västernorrland
+  free.sort((a, b) => distance(a) - distance(b));
+  $("#assign-title").textContent = `Skicka resa från ${ride.pickup_address}`;
+  $("#assign-list").replaceChildren(...(free.length ? free.map((s) => el("button", { class: "assign-car", onclick: () => assign(ride, s) },
+    el("span", {}, el("strong", {}, `Bil ${s.car_number}`), ` ${s.driver_name}`,
+      el("span", { class: "sub" }, `${CLASS_NAMES[s.vehicle_class]}, ${s.registration}`)),
+    el("span", { class: "sub" }, distance(s) === Infinity ? "Position saknas" : `ca ${distance(s).toFixed(1)} km bort`),
+  )) : [el("p", { class: "hint" }, "Ingen ledig bil av rätt typ är inloggad just nu.")]));
+  $("#assign-dialog").showModal();
+}
+
+async function assign(ride, shift) {
+  try {
+    await api(`/api/dispatch/rides/${ride.id}/assign`, { method: "POST", body: { shift_id: shift.id } });
+    $("#assign-dialog").close();
+    toast(`Resan är skickad till bil ${shift.car_number}.`);
+    loadRides();
+  } catch (err) { toast(err.message, true); }
+}
+$("#assign-close").addEventListener("click", () => $("#assign-dialog").close());
+
+async function cancelRide(ride) {
+  const reason = await askReason(`Avboka resan från ${ride.pickup_address}?`);
+  if (reason === null) return;
+  try {
+    await api(`/api/dispatch/rides/${ride.id}/cancel`, { method: "POST", body: { reason } });
+    toast("Resan är avbokad. Kunden och föraren har fått besked.");
+    loadRides();
+  } catch (err) { toast(err.message, true); }
+}
+
+// ---------- Live updates: the bookings list refreshes by itself ----------
+
+let ws = null;
+function connectLive() {
+  if (!token || ws) return;
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws?token=${encodeURIComponent(token)}`);
+  let timer;
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.type === "ride.updated" && !$("#tab-rides").hidden) {
+      clearTimeout(timer);
+      timer = setTimeout(() => loadRides().catch(() => {}), 300);    // many updates at once -> one reload
+    }
+  };
+  ws.onclose = () => { ws = null; if (token) setTimeout(connectLive, 3000); };
 }
 $("#ride-filter").addEventListener("change", () => loadRides().catch((e) => toast(e.message, true)));
 
@@ -501,15 +562,18 @@ const ACTIONS = {
   "staff.deactivated": "Stängde av personal",
   "customer.registered": "Nytt kundkonto", "ride.booked": "Bokade resa", "ride.cancelled": "Avbokade resa",
   "tariff.updated": "Ändrade taxa",
+  "shift.started": "Startade körpass", "shift.ended": "Avslutade körpass",
+  "ride.dispatched_manually": "Skickade resa till bil",
 };
 
-const ENTITIES = { driver: "Förare", vehicle: "Bil", user: "Konto", ride: "Resa", tariff: "Taxa" };
+const ENTITIES = { driver: "Förare", vehicle: "Bil", user: "Konto", ride: "Resa", tariff: "Taxa", shift: "Körpass" };
 
 function describe(details) {
   const parts = [];
   if (details.reason) parts.push(`Anledning: ${details.reason}`);
   if (details.registration) parts.push(details.registration);
   if (details.driver_number) parts.push(`förare nr ${details.driver_number}`);
+  if (details.car_number) parts.push(`bil ${details.car_number}`);
   if (details.fields) parts.push(`ändrade: ${details.fields.join(", ")}`);
   if (details.role) parts.push(details.role === "admin" ? "administratör" : "trafikledare");
   if (details.price_ore) parts.push(kr(details.price_ore));

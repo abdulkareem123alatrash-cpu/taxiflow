@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>TaxiFlow Förare</title>
+  <meta name="theme-color" content="#16181D">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="/app/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- ============ Login ============ -->
+  <main id="screen-login" class="screen center" hidden>
+    <div class="roof" aria-hidden="true">TAXI</div>
+    <h1>TaxiFlow Förare</h1>
+    <form id="login-form" class="stack">
+      <label>E-post <input name="username" type="email" autocomplete="username" required></label>
+      <label>Lösenord <input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="error" role="alert" hidden></p>
+      <button class="btn btn-go">Logga in</button>
+    </form>
+  </main>
+
+  <!-- ============ Change temporary password ============ -->
+  <main id="screen-password" class="screen center" hidden>
+    <h1>Välj ett eget lösenord</h1>
+    <p class="muted">Du loggade in med ett tillfälligt lösenord från taxibolaget.</p>
+    <form id="password-form" class="stack">
+      <label>Tillfälligt lösenord <input name="current_password" type="password" autocomplete="current-password" required></label>
+      <label>Nytt lösenord (minst 10 tecken) <input name="new_password" type="password" autocomplete="new-password" minlength="10" required></label>
+      <p class="error" role="alert" hidden></p>
+      <button class="btn btn-go">Spara och fortsätt</button>
+    </form>
+  </main>
+
+  <!-- ============ Choose a car ============ -->
+  <main id="screen-car" class="screen" hidden>
+    <header class="top">
+      <span class="roof roof-small" aria-hidden="true">TAXI</span>
+      <span class="top-title" id="hello"></span>
+      <button class="ghost" id="logout">Logga ut</button>
+    </header>
+    <section class="pad">
+      <h1>Välj bil</h1>
+      <p class="muted">Bilar i trafik som ingen kör just nu.</p>
+      <div class="cars" id="car-list"></div>
+      <p class="error" id="car-error" role="alert" hidden></p>
+    </section>
+  </main>
+
+  <!-- ============ On shift ============ -->
+  <main id="screen-shift" class="screen" hidden>
+    <header class="top">
+      <span class="car-chip" id="car-chip"></span>
+      <span class="status-chip" id="status-chip"></span>
+      <span class="conn" id="conn" title="Anslutning"></span>
+      <button class="ghost" id="menu-btn" aria-haspopup="true" aria-expanded="false">Meny</button>
+    </header>
+    <div class="menu" id="menu" hidden>
+      <button id="toggle-break">Ta rast</button>
+      <label class="switch"><input type="checkbox" id="test-mode"> Testläge (klicka på kartan för att flytta bilen)</label>
+      <button id="end-shift">Avsluta körpass</button>
+    </div>
+
+    <div id="map" class="map"></div>
+
+    <!-- Waiting for rides -->
+    <section class="panel" id="panel-idle">
+      <p class="big" id="idle-title">Du är ledig</p>
+      <p class="muted" id="idle-text">Körningar dyker upp här. Håll appen öppen.</p>
+      <div class="stats">
+        <div><span class="stat" id="stat-rides">0</span><span class="muted">körningar i dag</span></div>
+        <div><span class="stat" id="stat-revenue">0 kr</span><span class="muted">körda i dag</span></div>
+      </div>
+      <p class="gps-warn" id="gps-warn" hidden>Ingen position ännu. Tillåt platsåtkomst, eller slå på testläge i menyn.</p>
+    </section>
+
+    <!-- Offer -->
+    <section class="panel panel-offer" id="panel-offer" hidden>
+      <div class="offer-head">
+        <p class="big">Ny körning</p>
+        <div class="countdown" aria-live="polite"><svg viewBox="0 0 36 36" aria-hidden="true"><circle cx="18" cy="18" r="16" class="ring-bg"/><circle cx="18" cy="18" r="16" class="ring" id="ring"/></svg><span id="seconds">30</span></div>
+      </div>
+      <div class="stop"><i class="dot dot-from"></i><div><strong id="offer-pickup"></strong><span class="muted" id="offer-eta"></span></div></div>
+      <div class="stop"><i class="dot dot-to"></i><div><strong id="offer-dropoff"></strong><span class="muted" id="offer-trip"></span></div></div>
+      <p class="note" id="offer-note" hidden></p>
+      <div class="two-buttons">
+        <button class="btn btn-no" id="decline">Neka</button>
+        <button class="btn btn-go" id="accept">Acceptera</button>
+      </div>
+    </section>
+
+    <!-- Active ride -->
+    <section class="panel" id="panel-ride" hidden>
+      <p class="phase" id="ride-phase"></p>
+      <div class="stop"><i class="dot" id="ride-dot"></i><div><strong id="ride-address"></strong><span class="muted" id="ride-sub"></span></div></div>
+      <p class="note" id="ride-note" hidden></p>
+      <div class="customer-row" id="customer-row" hidden>
+        <span id="customer-name"></span>
+        <a class="btn btn-small" id="call" href="#">Ring kunden</a>
+      </div>
+      <a class="btn btn-nav" id="navigate" target="_blank" rel="noopener">Navigera</a>
+      <button class="btn btn-go" id="ride-next"></button>
+      <button class="btn btn-quiet" id="ride-noshow" hidden>Kunden kom inte</button>
+    </section>
+  </main>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script src="/app/vendor/leaflet/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

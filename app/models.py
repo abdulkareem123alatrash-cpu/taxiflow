@@ -7,13 +7,15 @@ Database tables.
   audit_log       who did what and when – needed to settle disputes
   tariffs         price lists per vehicle class and period (step 2)
   rides           booked taxi rides (step 2)
+  shifts          a driver working in a car, with the car's last position (step 3)
+  ride_events     everything that happened to a ride, in order (step 3)
 """
 
 import enum
 from datetime import date, datetime, timezone
 
-from sqlalchemy import (JSON, Boolean, Date, DateTime, Enum, Float, ForeignKey, Integer,
-                        String, Text, UniqueConstraint)
+from sqlalchemy import (JSON, Boolean, Date, DateTime, Enum, Float, ForeignKey, Index, Integer,
+                        String, Text, UniqueConstraint, text)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
@@ -171,4 +173,75 @@ class Ride(Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     cancel_reason: Mapped[str] = mapped_column(String(200), default="")
 
-    customer: Mapped[User] = relationship()
+    # Step 3: the car and driver, and the times of each step
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"), index=True)
+    driver_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"))
+    offer_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    arrived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    actual_distance_m: Mapped[int | None] = mapped_column(Integer)     # measured from the car's GPS
+    actual_duration_s: Mapped[int | None] = mapped_column(Integer)
+    receipt_number: Mapped[str | None] = mapped_column(String(30), unique=True)
+
+    customer: Mapped[User] = relationship(foreign_keys=[customer_id])
+    driver: Mapped[User | None] = relationship(foreign_keys=[driver_id])
+    vehicle: Mapped["Vehicle | None"] = relationship()
+
+
+# ---------------------------------------------------------------------------
+# Step 3: driver shifts and the event history of each ride
+# ---------------------------------------------------------------------------
+
+class ShiftStatus(str, enum.Enum):
+    available = "available"    # free for new rides
+    offered = "offered"        # a ride offer is waiting for the driver's answer
+    busy = "busy"              # driving to a customer or with a customer
+    on_break = "on_break"
+
+
+class Shift(Base):
+    """A driver's working session in one car. ended_at = NULL means the shift is going on."""
+    __tablename__ = "shifts"
+    # The database itself guarantees: one open shift per car and per driver
+    __table_args__ = (
+        Index("uq_open_shift_vehicle", "vehicle_id", unique=True,
+              postgresql_where=text("ended_at IS NULL"), sqlite_where=text("ended_at IS NULL")),
+        Index("uq_open_shift_driver", "driver_id", unique=True,
+              postgresql_where=text("ended_at IS NULL"), sqlite_where=text("ended_at IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    driver_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    status: Mapped[ShiftStatus] = mapped_column(Enum(ShiftStatus, name="shift_status"), default=ShiftStatus.available)
+    status_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+    # Last known position of the car
+    lat: Mapped[float | None] = mapped_column(Float)
+    lon: Mapped[float | None] = mapped_column(Float)
+    heading: Mapped[float | None] = mapped_column(Float)
+    speed_kmh: Mapped[float | None] = mapped_column(Float)
+    position_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    trip_distance_m: Mapped[float] = mapped_column(Float, default=0)   # GPS distance during the current trip
+
+    driver: Mapped[User] = relationship()
+    vehicle: Mapped[Vehicle] = relationship()
+
+
+class RideEvent(Base):
+    """Everything that happens to a ride, in order. Used for disputes and statistics."""
+    __tablename__ = "ride_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ride_id: Mapped[int] = mapped_column(ForeignKey("rides.id", ondelete="CASCADE"), index=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    kind: Mapped[str] = mapped_column(String(30))          # booked, offered, declined, accepted, ...
+    actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)

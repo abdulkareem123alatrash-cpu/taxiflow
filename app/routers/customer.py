@@ -12,18 +12,19 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .. import audit, geo, pricing
+from .. import audit, geo, pricing, rides
+from ..config import get_settings
 from ..db import get_db
-from ..models import Ride, RideStatus, Role, Tariff, User, VehicleClass
+from ..models import Ride, RideStatus, Role, Shift, Tariff, User, VehicleClass
 from ..schemas import (CancelRide, CustomerRegister, Place, QuoteOption, QuoteOut, QuoteRequest,
-                       RideCreate, RideOut, TariffOut, Token)
+                       Receipt, RideCreate, RideOut, TariffOut, Token)
 from ..security import create_access_token, hash_password, require_roles
 
 router = APIRouter(prefix="/api", tags=["Kund"])
 require_customer = require_roles(Role.customer)
 
 MAX_DAYS_AHEAD = 30
-CANCELLABLE = {RideStatus.booked, RideStatus.assigned, RideStatus.accepted}
+CANCELLABLE = {RideStatus.booked, RideStatus.assigned, RideStatus.accepted}   # not once the car is there
 
 
 def ride_out(ride: Ride) -> RideOut:
@@ -145,7 +146,9 @@ def book(data: RideCreate, db: Session = Depends(get_db), customer: User = Depen
     db.flush()
     audit.log(db, customer, "ride.booked", "ride", ride.id, price_ore=ride.price_ore,
               vehicle_class=ride.vehicle_class.value)
+    rides.record(db, ride, "booked", customer, prebooked=ride.is_prebooked)
     db.commit()
+    rides.notify(ride)            # traffic control sees the new booking at once
     return ride_out(ride)
 
 
@@ -158,15 +161,55 @@ def my_rides(db: Session = Depends(get_db), customer: User = Depends(require_cus
 
 @router.post("/rides/{ride_id}/cancel", response_model=RideOut)
 def cancel(ride_id: int, data: CancelRide, db: Session = Depends(get_db), customer: User = Depends(require_customer)):
+    ride = own_ride(db, ride_id, customer)
+    if ride.status not in CANCELLABLE:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Resan kan inte avbokas längre.")
+    try:
+        rides.cancel(db, ride, customer, data.reason or "Avbokad av kunden")
+    except rides.RideError as error:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(error))
+    audit.log(db, customer, "ride.cancelled", "ride", ride.id, reason=ride.cancel_reason)
+    db.commit()
+    return ride_out(ride)
+
+
+def own_ride(db: Session, ride_id: int, customer: User) -> Ride:
     ride = db.get(Ride, ride_id)
     # Another customer's ride looks exactly like a ride that does not exist
     if ride is None or ride.customer_id != customer.id:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Resan finns inte.")
-    if ride.status not in CANCELLABLE:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Resan kan inte avbokas längre.")
-    ride.status = RideStatus.cancelled
-    ride.cancelled_at = datetime.now(timezone.utc)
-    ride.cancel_reason = data.reason or "Avbokad av kunden"
-    audit.log(db, customer, "ride.cancelled", "ride", ride.id, reason=ride.cancel_reason)
-    db.commit()
-    return ride_out(ride)
+    return ride
+
+
+@router.get("/rides/active")
+def active_ride(db: Session = Depends(get_db), customer: User = Depends(require_customer)):
+    """The customer's ride that is waiting for or using a car right now, with live details."""
+    ride = db.scalar(select(Ride).where(Ride.customer_id == customer.id,
+                                        Ride.status.in_([RideStatus.booked, RideStatus.assigned,
+                                                         RideStatus.accepted, RideStatus.arrived,
+                                                         RideStatus.on_trip]),
+                                        Ride.is_prebooked.is_(False) | (Ride.status != RideStatus.booked))
+                     .order_by(Ride.pickup_at).limit(1))
+    if ride is None:
+        return None
+    shift = db.get(Shift, ride.shift_id) if ride.shift_id else None
+    return rides.ride_payload(ride, shift)
+
+
+@router.get("/rides/{ride_id}/receipt", response_model=Receipt)
+def receipt(ride_id: int, db: Session = Depends(get_db), customer: User = Depends(require_customer)):
+    ride = own_ride(db, ride_id, customer)
+    if ride.status != RideStatus.completed:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Kvittot finns när resan är klar.")
+    settings = get_settings()
+    return Receipt(
+        receipt_number=ride.receipt_number, company_name=settings.company_name,
+        company_org_nr=settings.company_org_nr, ride_id=ride.id,
+        pickup_address=ride.pickup_address, dropoff_address=ride.dropoff_address,
+        started_at=ride.started_at, completed_at=ride.completed_at,
+        distance_m=ride.actual_distance_m, duration_s=ride.actual_duration_s,
+        vehicle_registration=ride.vehicle.registration, car_number=ride.vehicle.car_number,
+        driver_number=ride.driver.driver.driver_number, vehicle_class=ride.vehicle_class,
+        price_ore=ride.price_ore, vat_rate_percent=round(pricing.VAT_RATE * 100),
+        vat_ore=pricing.vat_included(ride.price_ore), price_type="Fast pris, avtalat vid bokning",
+    )

@@ -11,16 +11,17 @@ A portfolio project built step by step with FastAPI and PostgreSQL. The taxi com
 |---|---|---|
 | **Admin** | The taxi company | ✅ Driver and car accounts, activation, staff, prices, bookings, audit log |
 | **Pricing and customer app** | Customers | ✅ Fixed price before booking, book now or later, cancel, price list |
-| **Driver app** | Drivers | 🔜 Shifts, receive and accept rides, live position |
+| **Driver app** | Drivers | ✅ Shifts, ride offers with a 30-second timer, live GPS position, receipts |
+| **Real-time updates** | Everyone | ✅ WebSockets: the customer follows the car on the map, admin sees bookings change live |
 | **Automatic dispatch** | The system | 🔜 Sends each booking to the best available car |
-| **Traffic control** | Operators | 🔜 Live map, alarms, manual dispatch when automation fails |
+| **Traffic control** | Operators | 🟡 Manual dispatch is in (step 3); live map and alarms come in step 5 |
 | **Statistics** | The company | 🔜 Rides per hour, waiting times, revenue |
 
 ### Roadmap
 
 - [x] **Step 1 – Database, accounts and admin**
 - [x] **Step 2 – Pricing engine and customer booking**
-- [ ] Step 3 – Driver app and real-time updates (WebSockets)
+- [x] **Step 3 – Driver app and real-time updates (WebSockets)**
 - [ ] Step 4 – Automatic dispatch and a simulator with cars driving in Västernorrland
 - [ ] Step 5 – Traffic control, monitoring and fallback to manual dispatch
 - [ ] Step 6 – Statistics dashboard
@@ -61,6 +62,35 @@ Customer app ──POST /api/quotes──> pricing engine ──> signed fixed p
      └──POST /api/rides + quote token──> signature checked ──> ride saved as "booked"
 ```
 
+## Step 3: what is built
+
+**Driver app** at `/driver/` – an installable web app with a dark theme for night driving
+- Log in, change the temporary password, choose a car and **start a shift**. One car per driver and one driver per car at a time – enforced by the database itself (partial unique indexes), not only by the code.
+- Status: available, on break, busy. The phone sends its **GPS position** (at most every 4 seconds or 30 metres) and keeps the screen on while driving.
+- **Ride offers** with a 30-second countdown: accept or decline. A declined or expired offer goes back to the queue; a background job expires offers every 5 seconds.
+- The ride in steps: drive to pickup → *I'm here* → *Start ride* → *Finish*, with a **Navigate** button (opens the phone's map app), **Call the customer** and **Customer didn't show**. The customer's first name and phone number are shown only while the driver has the ride.
+- Today's rides and earnings on the start screen.
+- **Test mode:** click the map to place the car; it then drives itself to the next stop, so the whole flow can be tested on a computer.
+
+**Ride rules** ([`app/rides.py`](app/rides.py)) – one place owns every status change:
+
+```
+booked ──offer──> assigned ──accept──> accepted ──> arrived ──> on_trip ──> completed
+   ^                 │                    │            │
+   └──decline/30 s───┘          cancel ───┘            └──> no_show
+```
+
+- A car only gets rides it can take: a standard ride can go to a standard car or a kombi; storbil and wheelchair rides need that class.
+- Every step is saved as a **ride event** (who, when, which car), so a ride's whole history can be shown.
+- **Receipt** with receipt number (`TF-20261230-000123`), company and org. number, from/to, start and end time, driven distance (measured from the car's GPS), travel time, car, registration, driver number, price and 6 % VAT. Printable from the customer app.
+
+**Real time** ([`app/realtime.py`](app/realtime.py)) – one WebSocket per app at `/ws`
+- The customer sees *Car on the way → The car is here → On the way → Arrived*, the driver's first name, the car's plate and model, an ETA, and the car moving on the map.
+- The driver gets offers instantly (with polling every 10 seconds as a fallback if the connection drops).
+- Admin and operators see bookings update live and can **send a ride to a car by hand** (*Skicka till bil*, cars sorted by distance) – the base for the fallback mode in step 5. Manual dispatch is written to the audit log.
+
+**Upgrades without losing data:** new columns are added to an existing database at start-up, so step 1–2 data keeps working.
+
 ## Tech
 
 | Part | Choice |
@@ -68,8 +98,9 @@ Customer app ──POST /api/quotes──> pricing engine ──> signed fixed p
 | API | Python 3.12, **FastAPI**, Pydantic (validation and automatic API docs) |
 | Database | **PostgreSQL 16** with SQLAlchemy 2 (SQLite also works for a quick start) |
 | Auth | JWT bearer tokens, bcrypt password hashes, role-based access |
-| Frontend | Plain HTML/CSS/JavaScript; the customer app is an installable PWA with a Leaflet + OpenStreetMap map |
-| Tests | pytest – 54 tests, run against PostgreSQL in GitHub Actions on every push |
+| Real time | WebSockets (FastAPI), with channels per user and for staff |
+| Frontend | Plain HTML/CSS/JavaScript; customer and driver apps are installable PWAs with a Leaflet + OpenStreetMap map |
+| Tests | pytest – 80 tests, run against PostgreSQL in GitHub Actions on every push |
 | Running | Docker and Docker Compose |
 
 ```
@@ -77,16 +108,19 @@ app/
 ├── main.py         the FastAPI app, health check, security headers
 ├── config.py       settings from environment variables
 ├── db.py           database connection
-├── models.py       tables: users, driver_profiles, vehicles, audit_log
+├── models.py       tables: users, drivers, vehicles, tariffs, rides, shifts, ride events, audit log
 ├── schemas.py      request/response shapes and validation
 ├── security.py     passwords, tokens, role checks
 ├── audit.py        writes to the audit log
 ├── pricing.py      tariffs, comparison price, signed quotes
 ├── geo.py          service area, popular places, route distance and time
+├── rides.py        ride status rules, offers, receipts
+├── realtime.py     WebSocket hub
 ├── cli.py          create-admin, seed-demo, seed-tariffs
-└── routers/        auth, drivers, vehicles, staff, tariffs, customer
+└── routers/        auth, drivers, vehicles, staff, tariffs, customer, driver, dispatch, realtime
 web/admin/          the admin web app
 web/app/            the customer app (PWA)
+web/driver/         the driver app (PWA)
 tests/              pytest
 ```
 
@@ -102,6 +136,7 @@ uvicorn app.main:app --reload
 ```
 
 - Customer app: http://127.0.0.1:8000/app/
+- Driver app: http://127.0.0.1:8000/driver/ (log in as a demo driver, turn on *Testläge* in the menu)
 - Admin: http://127.0.0.1:8000/admin/
 - API documentation (try every endpoint in the browser): http://127.0.0.1:8000/docs
 
@@ -135,4 +170,4 @@ To run them against PostgreSQL, set `TEST_DATABASE_URL`, for example
 ## Swedish taxi rules this system respects
 
 This system is the booking, dispatch and traffic-control layer. It does **not** replace the approved taximeter in each car or the reporting to a *redovisningscentral*, which the law requires.
-The customer gets a fixed price and the comparison price (10 km, 15 minutes, incl. start fee and VAT) before booking, as Transportstyrelsen's rules (TSFS 2013:41) require. Receipts with distance and time come with the driver app in step 3. VAT on taxi rides is 6 %.
+The customer gets a fixed price and the comparison price (10 km, 15 minutes, incl. start fee and VAT) before booking, as Transportstyrelsen's rules (TSFS 2013:41) require. Every finished ride gets a receipt with distance and time. VAT on taxi rides is 6 %.

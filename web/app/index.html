@@ -27,6 +27,25 @@
     <div id="map" class="map" role="application" aria-label="Karta. Klicka för att välja plats."></div>
 
     <section class="sheet" aria-label="Boka taxi">
+      <div class="live" id="live" hidden aria-live="polite">
+        <div class="live-top">
+          <div>
+            <p class="live-title" id="live-title"></p>
+            <p class="live-sub" id="live-sub"></p>
+          </div>
+          <span class="live-eta" id="live-eta" hidden></span>
+        </div>
+        <div class="live-car" id="live-car" hidden>
+          <span class="plate" id="live-plate"></span>
+          <span id="live-car-text"></span>
+        </div>
+        <div class="live-actions">
+          <button class="btn btn-small" id="live-receipt" hidden>Visa kvitto</button>
+          <button class="btn btn-small" id="live-cancel" hidden>Avboka</button>
+          <button class="btn btn-small" id="live-close" hidden>Stäng</button>
+        </div>
+      </div>
+
       <form id="route-form" class="route" autocomplete="off">
         <div class="field" data-field="pickup">
           <span class="dot dot-from" aria-hidden="true"></span>
@@ -120,7 +139,18 @@
       <div class="booked-icon" aria-hidden="true">✓</div>
       <h2 id="booked-title">Din taxi är bokad</h2>
       <p id="booked-text"></p>
-      <button class="btn" id="booked-ok">Visa mina resor</button>
+      <button class="btn" id="booked-ok">Följ resan</button>
+    </div>
+  </dialog>
+
+  <dialog id="receipt-dialog" aria-labelledby="receipt-title">
+    <div class="receipt">
+      <div class="dialog-head">
+        <h2 id="receipt-title">Kvitto</h2>
+        <button class="icon-btn" id="receipt-close" aria-label="Stäng">✕</button>
+      </div>
+      <dl id="receipt-body"></dl>
+      <button class="btn btn-small" id="receipt-print">Skriv ut eller spara som PDF</button>
     </div>
   </dialog>
 
