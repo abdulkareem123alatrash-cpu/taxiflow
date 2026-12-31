@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from .. import audit, dispatcher, monitor, rides
 from ..db import get_db
 from ..models import Alarm, Ride, RideStatus, Shift, User
+from ..schemas import EndShift
 from ..security import require_admin, require_staff
 
 router = APIRouter(prefix="/api/traffic", tags=["Trafikledning"])
@@ -92,6 +93,21 @@ def acknowledge(alarm_id: int, db: Session = Depends(get_db), staff: User = Depe
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Larmet finns inte eller är redan löst.")
     monitor.acknowledge(db, alarm, staff)
     return monitor.alarm_payload(alarm)
+
+
+@router.post("/shifts/{shift_id}/end")
+def end_shift(shift_id: int, data: EndShift, db: Session = Depends(get_db), staff: User = Depends(require_staff)):
+    """End a shift the driver can't end – a dead phone, or a pass left open overnight.
+    A ride the car had (but not with the customer on board) goes back in the queue."""
+    shift = db.get(Shift, shift_id)
+    if shift is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Passet finns inte.")
+    try:
+        returned = rides.end_shift_by_staff(db, shift, staff, data.reason)
+    except rides.RideError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error))
+    monitor.evaluate(db)
+    return {"shift_id": shift_id, "ride_returned": returned}
 
 
 @router.post("/resume")

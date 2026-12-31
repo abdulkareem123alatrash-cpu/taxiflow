@@ -1,6 +1,6 @@
 // Service worker: keeps the app's own files so it opens fast and can be installed.
 // Rides and positions always come fresh from the network.
-const CACHE = "taxiflow-driver-v2";
+const CACHE = "taxiflow-driver-v3";
 const SHELL = ["./", "index.html", "style.css", "app.js", "manifest.webmanifest",
   "icons/icon-192.png"];
 

@@ -36,3 +36,24 @@ jobs:
           cache: pip
       - run: pip install -r requirements-dev.txt
       - run: pytest -v
+
+  # Builds the Docker image and starts the whole system the way the README says,
+  # then checks that the API answers and reaches the database.
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Start PostgreSQL and the API
+        run: docker compose up --build --detach --wait --wait-timeout 120
+      - name: The API answers and reaches the database
+        run: |
+          curl --fail --silent http://localhost:8000/api/health | tee health.json
+          grep -q '"status":"ok"' health.json
+          curl --fail --silent --output /dev/null http://localhost:8000/traffic/
+      - name: Show the logs if something failed
+        if: failure()
+        run: docker compose logs
+      - name: Stop
+        if: always()
+        run: docker compose down --volumes

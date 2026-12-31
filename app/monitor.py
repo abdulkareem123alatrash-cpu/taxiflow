@@ -65,8 +65,14 @@ class Problem:
 
 
 def minutes(seconds: float) -> str:
+    """7 min, 1 h 5 min, 24 h – long times in hours, so 1461 min reads as 24 h."""
     m = max(0, round(seconds / 60))
-    return "under 1 min" if m == 0 else f"{m} min"
+    if m == 0:
+        return "under 1 min"
+    if m < 60:
+        return f"{m} min"
+    hours, rest = divmod(m, 60)
+    return f"{hours} h" if rest == 0 or hours >= 10 else f"{hours} h {rest} min"
 
 
 def place(address: str) -> str:

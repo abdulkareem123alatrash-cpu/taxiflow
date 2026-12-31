@@ -1,10 +1,19 @@
-# Starts the whole system: PostgreSQL + the TaxiFlow API.
-#   docker compose up --build
-# Then open http://localhost:8000/admin/
+# The whole system with one command: PostgreSQL + the TaxiFlow API.
+#
+#   docker compose up --build                       start (http://localhost:8000)
+#   docker compose run --rm api python -m app.cli create-admin you@example.com
+#   docker compose run --rm api python -m app.cli seed-demo
+#   docker compose --profile demo up --build        also start the simulator
+#
+# Settings come from a .env file next to this one (see .env.example):
+#   SECRET_KEY, POSTGRES_PASSWORD and, for the simulator, TAXIFLOW_DEMO_PASSWORD.
+
+x-database-url: &database-url postgresql+psycopg2://taxiflow:${POSTGRES_PASSWORD:-taxiflow-local}@db:5432/taxiflow
 
 services:
   db:
     image: postgres:16
+    restart: unless-stopped
     environment:
       POSTGRES_USER: taxiflow
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-taxiflow-local}
@@ -18,13 +27,28 @@ services:
 
   api:
     build: .
+    restart: unless-stopped
     ports:
       - "8000:8000"
     environment:
-      DATABASE_URL: postgresql+psycopg2://taxiflow:${POSTGRES_PASSWORD:-taxiflow-local}@db:5432/taxiflow
+      DATABASE_URL: *database-url
       SECRET_KEY: ${SECRET_KEY:-local-development-secret-change-me-0123456789}
     depends_on:
       db:
+        condition: service_healthy
+
+  # Simulated taxis and customers, only with:  docker compose --profile demo up
+  simulator:
+    build: .
+    profiles: ["demo"]
+    restart: "no"
+    command: ["python", "-m", "app.simulator", "--url", "http://api:8000",
+              "--cars", "8", "--bookings-per-hour", "40", "--speed", "3"]
+    environment:
+      DATABASE_URL: *database-url
+      TAXIFLOW_DEMO_PASSWORD: ${TAXIFLOW_DEMO_PASSWORD:-}
+    depends_on:
+      api:
         condition: service_healthy
 
 volumes:

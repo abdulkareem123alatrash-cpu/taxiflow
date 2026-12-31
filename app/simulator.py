@@ -505,7 +505,11 @@ def main() -> None:
     if not 1 <= args.cars <= 50 or not 0.5 <= args.speed <= 20:
         sys.exit("--cars ska vara 1–50 och --speed 0,5–20.")
 
-    password = os.environ.get("TAXIFLOW_DEMO_PASSWORD") or getpass.getpass("Demokontonas lösenord: ")
+    password = os.environ.get("TAXIFLOW_DEMO_PASSWORD")
+    if not password:
+        if not sys.stdin.isatty():      # e.g. in Docker: nobody can type the password
+            sys.exit("Sätt TAXIFLOW_DEMO_PASSWORD till lösenordet du gav demokontona (i .env för Docker).")
+        password = getpass.getpass("Demokontonas lösenord: ")
     try:
         asyncio.run(simulate(args, password))
     except KeyboardInterrupt:

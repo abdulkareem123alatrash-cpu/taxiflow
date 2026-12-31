@@ -175,7 +175,7 @@ $("#change-password-dialog").addEventListener("cancel", (event) => event.prevent
 // ---------- Tabs ----------
 
 const loaders = { drivers: loadDrivers, vehicles: loadVehicles, rides: loadRides, tariffs: loadTariffs,
-                  staff: loadStaff, audit: loadAudit };
+                  staff: loadStaff, stats: loadStats, audit: loadAudit };
 
 function openTab(name) {
   if (!loaders[name]) name = "drivers";
@@ -618,6 +618,7 @@ const ACTIONS = {
   "dispatch.fallback_on": "Reservläge: automatiken slutade fungera",
   "dispatch.resumed": "Återgick till automatisk utdelning",
   "dispatch.failure_simulated": "Testade reservläget",
+  "shift.ended_by_staff": "Avslutade ett körpass",
 };
 
 const ENTITIES = { driver: "Förare", vehicle: "Bil", user: "Konto", ride: "Resa", tariff: "Taxa", shift: "Körpass", setting: "Inställning" };
@@ -661,3 +662,145 @@ $("#close-password").addEventListener("click", () => {
 });
 
 start();
+
+
+// ---------- Statistics ----------
+
+const SVG = "http://www.w3.org/2000/svg";
+function svg(tag, attrs = {}, text) {
+  const node = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+/** A nice round top for the y axis and 3–4 gridlines below it. */
+function niceScale(max) {
+  if (max <= 0) return { top: 4, step: 1 };
+  const rough = max / 4;
+  const mag = 10 ** Math.floor(Math.log10(rough));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= rough);
+  return { top: Math.ceil(max / step) * step, step };
+}
+
+/**
+ * Column chart, one series. items: [{ label, value, tip }]. Bars at most 24 px wide with a
+ * 4 px rounded top, recessive gridlines, the largest value labelled, a tooltip on hover and
+ * keyboard focus. labelEvery: show every n-th x label so they never collide.
+ */
+function columnChart(box, items, { labelEvery = 1 } = {}) {
+  box.replaceChildren();
+  if (!items.some((d) => d.value > 0)) {
+    box.append(el("div", { class: "chart-empty" }, "Inga resor i perioden än."));
+    return;
+  }
+  const width = box.clientWidth || 520, height = box.clientHeight || 230;
+  const pad = { top: 18, right: 4, bottom: 24, left: 34 };
+  const plotW = width - pad.left - pad.right, plotH = height - pad.top - pad.bottom;
+  const { top, step } = niceScale(Math.max(...items.map((d) => d.value)));
+  const y = (v) => pad.top + plotH - (v / top) * plotH;
+  const band = plotW / items.length;
+  const barW = Math.max(2, Math.min(24, band * 0.7));
+  const root = svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "img",
+                            "aria-label": items.map((d) => `${d.label}: ${d.value}`).join(", ") });
+
+  for (let v = 0; v <= top + 1e-9; v += step) {
+    root.append(svg("line", { class: v === 0 ? "baseline" : "grid", x1: pad.left, x2: width - pad.right, y1: y(v), y2: y(v) }));
+    root.append(svg("text", { class: "tick", x: pad.left - 6, y: y(v) + 4, "text-anchor": "end" }, Number.isInteger(v) ? v : v.toFixed(1)));
+  }
+
+  const tip = el("div", { class: "chart-tip", hidden: "" });
+  const maxIndex = items.reduce((best, d, i) => (d.value > items[best].value ? i : best), 0);
+  items.forEach((d, i) => {
+    const cx = pad.left + band * i + band / 2;
+    const x0 = cx - barW / 2, yTop = y(d.value), yBase = y(0);
+    if (d.value > 0) {
+      const r = Math.min(4, barW / 2, yBase - yTop);
+      root.append(svg("path", { class: "bar",
+        d: `M${x0},${yBase} V${yTop + r} Q${x0},${yTop} ${x0 + r},${yTop} H${x0 + barW - r} Q${x0 + barW},${yTop} ${x0 + barW},${yTop + r} V${yBase} Z` }));
+    }
+    if (i === maxIndex) root.append(svg("text", { class: "value", x: cx, y: yTop - 5, "text-anchor": "middle" }, d.value));
+    if (i % labelEvery === 0) root.append(svg("text", { class: "tick", x: cx, y: height - 6, "text-anchor": "middle" }, d.label));
+    // A hit target the whole band wide, so thin bars are easy to point at
+    const hit = svg("rect", { class: "hit", x: pad.left + band * i, y: pad.top, width: band, height: plotH,
+                              tabindex: 0, "aria-label": d.tip });
+    const ring = svg("rect", { class: "focus-ring", x: pad.left + band * i + 1, y: pad.top, width: Math.max(1, band - 2), height: plotH, rx: 3 });
+    const show = () => { tip.textContent = d.tip; tip.hidden = false; tip.style.left = `${cx}px`; tip.style.top = `${Math.min(yTop, yBase - 4)}px`; };
+    hit.addEventListener("mouseenter", show);
+    hit.addEventListener("focus", show);
+    hit.addEventListener("mouseleave", () => (tip.hidden = true));
+    hit.addEventListener("blur", () => (tip.hidden = true));
+    root.append(hit, ring);
+  });
+  box.append(root, tip);
+}
+
+function waitText(seconds) {
+  if (seconds == null) return "–";
+  if (seconds < 60) return `${seconds} s`;
+  return `${Math.round(seconds / 60)} min`;
+}
+const pct = (share) => (share == null ? "–" : `${Math.round(share * 100)} %`);
+const wholeKr = (ore) => `${Math.round(ore / 100).toLocaleString("sv-SE")} kr`;
+const fmtDay = new Intl.DateTimeFormat("sv-SE", { day: "numeric", month: "numeric" });
+const fmtWeekday = new Intl.DateTimeFormat("sv-SE", { weekday: "short", day: "numeric", month: "short" });
+
+function kpi(label, value, note) {
+  return el("div", { class: "kpi" }, el("div", { class: "kpi-label" }, label),
+            el("div", { class: "kpi-value" }, value), el("div", { class: "kpi-note" }, note));
+}
+
+let lastStats = null;
+
+async function loadStats() {
+  const st = await api(`/api/admin/stats?days=${$("#stats-period").value}`);
+  lastStats = st;
+  $("#stats-summary").textContent = st.days === 1
+    ? `Idag, ${fmtDate.format(new Date(st.to))}.`
+    : `${fmtDate.format(new Date(st.from))} – ${fmtDate.format(new Date(st.to))}.`;
+
+  $("#stats-kpis").replaceChildren(
+    kpi("Klara resor", st.completed, `av ${st.booked} bokade`),
+    kpi("Intäkter inkl. moms", wholeKr(st.revenue_ore),
+        st.completed ? `varav moms ${wholeKr(st.vat_ore)}, snitt ${wholeKr(st.average_price_ore)} per resa` : "Inga klara resor än"),
+    kpi("Väntan på bil, median", waitText(st.wait_median_s),
+        st.wait_p90_s != null ? `9 av 10 fick en bil inom ${waitText(st.wait_p90_s)}` : "Tid från bokning till att en bil tackat ja"),
+    kpi("Automatisk utdelning", pct(st.auto_share),
+        st.offers ? `${st.offers} erbjudanden, förarna tackade ja till ${pct(st.acceptance)}` : "Inga erbjudanden än"),
+    kpi("Avbokade", st.cancelled, st.no_show ? `och ${st.no_show} där kunden inte kom` : "Ingen kund uteblev"),
+  );
+  renderStatsCharts();
+
+  $("#table-days").replaceChildren(...st.per_day.map((d) => el("tr", {},
+    el("td", {}, fmtWeekday.format(new Date(d.date))), el("td", { class: "num" }, d.rides), el("td", { class: "num" }, wholeKr(d.revenue_ore)))));
+  $("#table-hours").replaceChildren(...st.per_hour.map((n, h) => el("tr", {},
+    el("td", {}, `${String(h).padStart(2, "0")}–${String((h + 1) % 24).padStart(2, "0")}`), el("td", { class: "num" }, n))));
+
+  $("#stats-cars").replaceChildren(...(st.cars.length ? st.cars.map((c) => el("tr", {},
+    el("td", {}, `Bil ${c.car_number}`), el("td", { class: "num" }, c.rides), el("td", { class: "num" }, wholeKr(c.revenue_ore)),
+    el("td", { class: "num" }, c.offers), el("td", { class: "num" }, pct(c.acceptance))))
+    : [el("tr", { class: "empty-row" }, el("td", { colspan: 5 }, "Inga resor i perioden."))]));
+  $("#stats-places").replaceChildren(...(st.places.length ? st.places.map((p) => el("tr", {},
+    el("td", {}, p.place), el("td", { class: "num" }, p.rides)))
+    : [el("tr", { class: "empty-row" }, el("td", { colspan: 2 }, "Inga bokningar i perioden."))]));
+}
+
+function renderStatsCharts() {
+  const st = lastStats;
+  if (!st || $("#tab-stats").hidden) return;
+  $("#card-days").hidden = st.days === 1;
+  if (st.days > 1) {
+    columnChart($("#chart-days"), st.per_day.map((d) => ({
+      label: fmtDay.format(new Date(d.date)), value: d.rides,
+      tip: `${fmtWeekday.format(new Date(d.date))}: ${d.rides} ${d.rides === 1 ? "resa" : "resor"}, ${wholeKr(d.revenue_ore)}` })),
+      { labelEvery: st.days > 10 ? 5 : 1 });
+  }
+  columnChart($("#chart-hours"), st.per_hour.map((n, h) => ({
+    label: String(h).padStart(2, "0"), value: n,
+    tip: `Kl. ${String(h).padStart(2, "0")}–${String((h + 1) % 24).padStart(2, "0")}: ${n} ${n === 1 ? "bokning" : "bokningar"}` })),
+    { labelEvery: 3 });
+}
+
+$("#stats-period").addEventListener("change", () => loadStats().catch((err) => toast(err.message, true)));
+let statsResize = null;
+window.addEventListener("resize", () => { clearTimeout(statsResize); statsResize = setTimeout(renderStatsCharts, 150); });

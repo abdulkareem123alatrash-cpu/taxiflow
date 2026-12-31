@@ -1,33 +1,128 @@
-# TaxiFlow 🚕
+# TaxiFlow
 
 [![Tests](https://github.com/abdulkareem123alatrash-cpu/taxiflow/actions/workflows/tests.yml/badge.svg)](https://github.com/abdulkareem123alatrash-cpu/taxiflow/actions/workflows/tests.yml)
 
-Booking, automatic dispatch and traffic control for a taxi company in **Sundsvall and Västernorrland**.
-A portfolio project built step by step with FastAPI and PostgreSQL. The taxi company, drivers and cars are invented.
+**A complete taxi system for Sundsvall and Västernorrland:** customers book at a fixed price, drivers get rides on their phone, and every booking is dispatched automatically to the nearest free car, usually in under a second. Traffic control watches it all on a live map, and the system falls back to manual dispatch by itself if the automation fails.
 
-## The system
+Built in six steps with **Python, FastAPI, PostgreSQL and WebSockets**, with plain JavaScript web apps and 141 automated tests. The taxi company, drivers and cars are invented, so the system can be tried in five minutes with a simulator (see [Try it](#try-it)).
 
-| Part | For | Status |
+![Traffic control: cars as roof signs coloured by status, a selected ride with customer, trip and price](docs/screenshots/trafikledning.png)
+
+## What it does
+
+| Part | For | What it does |
 |---|---|---|
-| **Admin** | The taxi company | ✅ Driver and car accounts, activation, staff, prices, bookings, audit log |
-| **Pricing and customer app** | Customers | ✅ Fixed price before booking, book now or later, cancel, price list |
-| **Driver app** | Drivers | ✅ Shifts, ride offers with a 30-second timer, live GPS position, receipts |
-| **Real-time updates** | Everyone | ✅ WebSockets: the customer follows the car on the map, admin sees bookings change live |
-| **Automatic dispatch** | The system | ✅ Sends each booking to the best free car in under a second, explains every choice |
-| **Simulator** | Demo and testing | ✅ Taxis driving in Sundsvall and customers booking, all through the real API |
-| **Traffic control** | Operators | ✅ Live map of every car, alarms, manual dispatch and fallback mode |
-| **Statistics** | The company | 🔜 Rides per hour, waiting times, revenue |
+| **Customer app** `/app/` | Customers | Fixed price and comparison price before booking, book now or later, follow the car on the map, receipt |
+| **Driver app** `/driver/` | Drivers | Shifts, ride offers with a 30-second timer, GPS position, navigation, receipts |
+| **Automatic dispatch** | The system | Sends each booking to the best free car, fairly, and saves why it chose that car |
+| **Traffic control** `/traffic/` | Traffic controllers | Live map of every car, alarms, manual dispatch, fallback mode |
+| **Admin** `/admin/` | The company | Drivers, cars, prices, staff, bookings, statistics, audit log |
+| **Simulator** | Demo and load test | Taxis driving and customers booking, through the real API |
 
-### Roadmap
+## What this project shows
 
-- [x] **Step 1 – Database, accounts and admin**
-- [x] **Step 2 – Pricing engine and customer booking**
-- [x] **Step 3 – Driver app and real-time updates (WebSockets)**
-- [x] **Step 4 – Automatic dispatch and a simulator with cars driving in Västernorrland**
-- [x] **Step 5 – Traffic control, monitoring and fallback to manual dispatch**
-- [ ] Step 6 – Statistics dashboard
+- **A real-time system end to end.** One action shows up everywhere at once over WebSockets: a booking appears in traffic control, the offer reaches the driver's phone and the car moves on the customer's map.
+- **An algorithm that can explain itself.** Dispatch picks the nearest car in driving time, with a capped bonus for cars that have waited long. Every offer is saved with its reasons, so "why did that car get the ride?" always has an answer.
+- **Built for failure.** Alarms rise and resolve by themselves. A watchdog notices if the background job stops. In fallback mode the system switches to manual dispatch and waits for a person before switching back.
+- **Correct under concurrency.** Database rules guarantee one driver per car and one open alarm per problem. Row locks in the dispatcher stop a ride from being offered twice, or offered just after the customer cancelled it.
+- **Rules from the real world.** Comparison price by Transportstyrelsen's rules (TSFS 2013:41), 6 % VAT on receipts, driver licence checks, and an audit log of who changed what.
+- **Tested and shipped.** 141 pytest tests run against PostgreSQL in GitHub Actions on every push. Another CI job builds the Docker image and starts the whole system. The simulator was load-tested with 12 cars and 600 bookings an hour.
 
-## Step 1: what is built
+## Screenshots
+
+| Customer app | Driver app | Receipt |
+|---|---|---|
+| ![Customer app: the car is on its way, with driver, plate and arrival time](docs/screenshots/kundapp.png) | ![Driver app: a new ride offer with a 30-second countdown](docs/screenshots/forarapp.png) | ![Receipt with distance, time, car, driver number and VAT](docs/screenshots/kvitto.png) |
+
+**Fallback mode:** the automatic dispatch failed three times in a row (here on purpose, with *Testa reservläget*), so the system switched to manual dispatch and says why.
+
+![Fallback mode: a red banner with the time, the reason and a button to go back to automatic dispatch](docs/screenshots/reservlage.png)
+
+**Statistics:** rides, revenue, waiting times, how well dispatch works, the busiest cars and places.
+
+![Statistics: key figures, rides per day, bookings per hour of the day, cars and places](docs/screenshots/statistik.png)
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph apps["Web apps (plain HTML, CSS, JavaScript)"]
+        C["Customer app"]
+        D["Driver app"]
+        T["Traffic control"]
+        A["Admin"]
+    end
+    S["Simulator"]
+    API["FastAPI<br/>REST + WebSocket"]
+    DB[("PostgreSQL")]
+    R["Background round every 3 s<br/>expire offers, dispatch, alarms"]
+    W["Watchdog"]
+
+    C & D & T & A <--> API
+    S -->|same API as the apps| API
+    API <--> DB
+    R <--> DB
+    API -.->|doorbell: run now| R
+    W -.->|has it stopped?| R
+```
+
+- **One source of truth for every status change:** [`app/rides.py`](app/rides.py) owns the ride's life (booked → offered → accepted → arrived → on trip → completed). Routers only call it, and every step is saved as a ride event.
+- **The background round** ([`app/monitor.py`](app/monitor.py)) gives back unanswered offers, runs the dispatcher ([`app/dispatcher.py`](app/dispatcher.py)) and checks for alarms. A "doorbell" wakes it at once on a new booking, a free car or a declined offer.
+- **Real time:** one WebSocket per app, with a channel per user and one for staff. Messages are published after the database commit, so nobody sees a change that was rolled back.
+
+## Try it
+
+### On Windows, no Docker (SQLite)
+
+```cmd
+pip install -r requirements-dev.txt
+python -m app.cli create-admin din@epost.se --name "Ditt Namn"
+python -m app.cli seed-demo
+uvicorn app.main:app --reload
+```
+
+`seed-demo` adds 16 invented drivers, 12 cars, a traffic-control account (`operator@demo.taxiflow.se`) and an example price list. You choose the password for the demo accounts.
+
+**A five-minute tour:**
+
+1. Start the simulator in a second window: `python -m app.simulator`.
+2. Open traffic control at http://127.0.0.1:8000/traffic/ and watch bookings come in and cars take them.
+3. Click a car or a ride to see the details. As admin, choose *Testa reservläget* in the menu to watch fallback mode start, then press *Återgå till automatik*.
+4. Book a ride yourself in the customer app at http://127.0.0.1:8000/app/ and follow the car.
+5. See the numbers in admin at http://127.0.0.1:8000/admin/ under *Statistik*.
+
+To drive a car yourself, open the driver app at http://127.0.0.1:8000/driver/ and log in as a demo driver the simulator isn't using. Turn on *Testläge* in the menu and click the map: the car drives itself. The API documentation, where you can try every endpoint in the browser, is at http://127.0.0.1:8000/docs.
+
+### With Docker (PostgreSQL)
+
+```bash
+docker compose up --build --detach
+docker compose run --rm api python -m app.cli create-admin you@example.com
+docker compose run --rm api python -m app.cli seed-demo
+docker compose --profile demo up --detach     # the simulator too (set TAXIFLOW_DEMO_PASSWORD in .env)
+```
+
+Settings come from a `.env` file (see [`.env.example`](.env.example)). The API container has a health check, and the API waits until the database is ready.
+
+### Tests
+
+```bash
+pytest -q
+```
+
+To run them against PostgreSQL, set `TEST_DATABASE_URL`, for example
+`postgresql+psycopg2://postgres:postgres@localhost:5432/taxiflow_test`.
+
+## How it was built: six steps
+
+- [x] **Step 1:** database, accounts and admin
+- [x] **Step 2:** pricing engine and customer booking
+- [x] **Step 3:** driver app and real-time updates (WebSockets)
+- [x] **Step 4:** automatic dispatch and a simulator with cars driving in Västernorrland
+- [x] **Step 5:** traffic control, monitoring and fallback to manual dispatch
+- [x] **Step 6:** statistics, ending dead shifts, Docker with one command, this README
+
+### Step 1: what is built
 
 - **Roles:** admin, operator (traffic control), driver and customer. Every endpoint checks the role.
 - **Driver accounts** start **inactive**. An admin activates them after checking the taxi driver licence (*taxiförarlegitimation*). A driver with an expired licence can neither be activated nor log in.
@@ -39,7 +134,7 @@ A portfolio project built step by step with FastAPI and PostgreSQL. The taxi com
 - **Admin web app** in plain HTML, CSS and JavaScript.
 - **Health endpoint** `/api/health` – the base for the monitoring in step 5.
 
-## Step 2: what is built
+### Step 2: what is built
 
 **Pricing engine** ([`app/pricing.py`](app/pricing.py))
 - One tariff per vehicle class and period: *dag* (weekdays 06–19) and *kväll/helg* (other times, Swedish time zone).
@@ -63,12 +158,12 @@ Customer app ──POST /api/quotes──> pricing engine ──> signed fixed p
      └──POST /api/rides + quote token──> signature checked ──> ride saved as "booked"
 ```
 
-## Step 3: what is built
+### Step 3: what is built
 
 **Driver app** at `/driver/` – an installable web app with a dark theme for night driving
 - Log in, change the temporary password, choose a car and **start a shift**. One car per driver and one driver per car at a time – enforced by the database itself (partial unique indexes), not only by the code.
 - Status: available, on break, busy. The phone sends its **GPS position** (at most every 4 seconds or 30 metres) and keeps the screen on while driving.
-- **Ride offers** with a 30-second countdown: accept or decline. A declined or expired offer goes back to the queue; a background job expires offers every 5 seconds.
+- **Ride offers** with a 30-second countdown: accept or decline. A declined or expired offer goes back to the queue; a background job gives them back after 30 seconds.
 - The ride in steps: drive to pickup → *I'm here* → *Start ride* → *Finish*, with a **Navigate** button (opens the phone's map app), **Call the customer** and **Customer didn't show**. The customer's first name and phone number are shown only while the driver has the ride.
 - Today's rides and earnings on the start screen.
 - **Test mode:** click the map to place the car; it then drives itself to the next stop, so the whole flow can be tested on a computer.
@@ -92,7 +187,7 @@ booked ──offer──> assigned ──accept──> accepted ──> arrived 
 
 **Upgrades without losing data:** new columns are added to an existing database at start-up, so step 1–2 data keeps working.
 
-## Step 4: what is built
+### Step 4: what is built
 
 **Automatic dispatch** ([`app/dispatcher.py`](app/dispatcher.py)) – every booking is offered to the best free car, usually within a second of booking.
 
@@ -128,7 +223,7 @@ python -m app.simulator --cars 12 --bookings-per-hour 120 --speed 5
 - **Stopping:** *Ctrl+C* stops new bookings and lets the cars finish their rides before they end their shifts. A summary shows bookings, offers, declines and the average time from booking until a car said yes.
 - **Limitation:** cars drive in straight lines (no road map), and `--speed` makes them faster than real life.
 
-## Step 5: what is built
+### Step 5: what is built
 
 **Traffic control** at `/traffic/` is a control-room screen for traffic controllers and admins.
 - **Live map:** every car is drawn as a small roof sign with its number, coloured by status (free, offered, busy, break, lost contact). Customers waiting for a car show as pins with the minutes they have waited. Dashed lines show where each busy car is heading.
@@ -156,6 +251,22 @@ python -m app.simulator --cars 12 --bookings-per-hour 120 --speed 5
 - **No flapping:** the system never switches back by itself. A person decides when to trust the automation again (*Återgå till automatik*).
 - **Fire drill:** *Testa reservläget* (admins only) makes the dispatcher fail on purpose, so the whole chain can be shown and practised. It goes through the real detection, not a shortcut.
 - **Health check:** `/api/health` reports the dispatch mode, seconds since the last round, failures in a row and open alarms. It answers `degraded` in fallback mode, so an external monitor can alert too.
+### Step 6: what is built
+
+- **Statistics** in admin under *Statistik*, for today, 7 days or 30 days:
+  - completed rides, revenue with VAT, and the median wait for a car (plus how quickly 9 of 10 customers got one)
+  - the share of rides dispatched automatically, and how often drivers say yes
+  - rides per day and bookings per hour of the day, as charts with tooltips and a table view
+  - the busiest cars and pickup places
+  
+  Days and hours are counted in Swedish time.
+- **Ending a dead shift:** a car whose phone died, or a shift left open overnight, can be ended from traffic control. A ride the car had goes back in the queue and on to another car, but never while the customer is in the car. The driver's app is told, and the action is written to the audit log.
+- **Long times in hours:** alarms read "24 h" instead of "1461 min".
+- **Docker with one command:**
+  - `docker compose up` starts PostgreSQL and the API, with health checks for both
+  - a `demo` profile starts the simulator too
+  - secrets and local databases are kept out of the image
+- **CI builds and starts the Docker setup** on every push and checks that the API answers and reaches the database.
 
 ## Tech
 
@@ -166,8 +277,10 @@ python -m app.simulator --cars 12 --bookings-per-hour 120 --speed 5
 | Auth | JWT bearer tokens, bcrypt password hashes, role-based access |
 | Real time | WebSockets (FastAPI), with channels per user and for staff |
 | Frontend | Plain HTML/CSS/JavaScript; customer and driver apps are installable PWAs with a Leaflet + OpenStreetMap map |
-| Tests | pytest – 129 tests, run against PostgreSQL in GitHub Actions on every push |
-| Running | Docker and Docker Compose |
+| Tests | pytest – 141 tests, run against PostgreSQL in GitHub Actions on every push |
+| Running | Docker and Docker Compose (built and started in CI on every push) |
+
+## Project structure
 
 ```
 app/
@@ -187,50 +300,14 @@ app/
 ├── simulator.py    simulated cars and customers using the API
 ├── realtime.py     WebSocket hub
 ├── cli.py          create-admin, seed-demo, seed-tariffs
-└── routers/        auth, drivers, vehicles, staff, tariffs, customer, driver, dispatch, traffic, realtime
-web/admin/          the admin web app
+└── routers/        auth, drivers, vehicles, staff, tariffs, customer, driver, dispatch, traffic, stats, realtime
+web/admin/          the admin web app, with statistics
 web/app/            the customer app (PWA)
 web/driver/         the driver app (PWA)
 web/traffic/        the traffic control screen
 tests/              pytest
+docs/screenshots/   the pictures in this README
 ```
-
-## Get started
-
-### Quick start (Windows, no Docker)
-
-```cmd
-pip install -r requirements-dev.txt
-python -m app.cli create-admin din@epost.se --name "Ditt Namn"
-python -m app.cli seed-demo
-uvicorn app.main:app --reload
-```
-
-- Customer app: http://127.0.0.1:8000/app/
-- Driver app: http://127.0.0.1:8000/driver/ (log in as a demo driver, turn on *Testläge* in the menu)
-- Traffic control: http://127.0.0.1:8000/traffic/ (admin, or the demo operator `operator@demo.taxiflow.se`)
-- Simulator: in a second window, `python -m app.simulator`, then watch the traffic control screen
-- Admin: http://127.0.0.1:8000/admin/
-- API documentation (try every endpoint in the browser): http://127.0.0.1:8000/docs
-
-This uses SQLite. `seed-demo` adds 16 invented drivers, 12 cars, a traffic-control account and an example price list; you choose the password for the demo accounts. If you already have demo data, add only the price list with `python -m app.cli seed-tariffs`.
-
-### With PostgreSQL in Docker
-
-```bash
-docker compose up --build
-docker compose exec api python -m app.cli create-admin din@epost.se
-docker compose exec api python -m app.cli seed-demo
-```
-
-### Tests
-
-```bash
-pytest -v
-```
-
-To run them against PostgreSQL, set `TEST_DATABASE_URL`, for example
-`postgresql+psycopg2://postgres:postgres@localhost:5432/taxiflow_test`.
 
 ## Design decisions
 
@@ -246,3 +323,10 @@ To run them against PostgreSQL, set `TEST_DATABASE_URL`, for example
 
 This system is the booking, dispatch and traffic-control layer. It does **not** replace the approved taximeter in each car or the reporting to a *redovisningscentral*, which the law requires.
 The customer gets a fixed price and the comparison price (10 km, 15 minutes, incl. start fee and VAT) before booking, as Transportstyrelsen's rules (TSFS 2013:41) require. Every finished ride gets a receipt with distance and time. VAT on taxi rides is 6 %.
+
+## Limits and what I would do next
+
+- **One server process.** The WebSocket hub and the background job live in one process, so the system runs as a single instance. To run several, I would move real-time messages to Redis pub/sub and let only one instance run the background round, using a database lock.
+- **Distances are estimates.** Prices and arrival times use straight-line distance × 1.3 unless an OSRM route server is set up (`ROUTER=osrm`). The simulated cars also drive in straight lines.
+- **No payment or taximeter.** A real company would add card payment in the app, and the approved taximeter and *redovisningscentral* reporting the law requires.
+- **No push notifications.** The driver app keeps a WebSocket open. A real driver app would also use push notifications, so offers reach a phone with the screen locked.

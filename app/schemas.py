@@ -339,3 +339,9 @@ class Receipt(BaseModel):
 
 class DispatchSettings(BaseModel):
     auto_dispatch: bool
+
+
+# ---------- Step 6: traffic control ends a shift ----------
+
+class EndShift(BaseModel):
+    reason: str = Field("Avslutat av trafikledningen", min_length=2, max_length=200)

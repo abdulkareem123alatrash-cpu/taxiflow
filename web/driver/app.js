@@ -396,6 +396,7 @@ function connect() {
     else if (m.type === "offer.withdrawn") { toast(m.reason === "timeout" ? "Erbjudandet gick ut." : "Erbjudandet är borta."); refresh(); }
     else if (m.type === "ride.cancelled") { toast("Kunden har avbokat resan.", 6000); refresh(); }
     else if (m.type === "ride.updated") refresh();
+    else if (m.type === "shift.ended_by_staff") { toast(`Trafikledningen har avslutat ditt pass: ${m.reason}`, 8000); refresh(); }
   };
   ws.onclose = () => {
     ws = null;

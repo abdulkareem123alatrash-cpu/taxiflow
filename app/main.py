@@ -24,7 +24,7 @@ from . import dispatcher, monitor
 from .db import SessionLocal, create_tables, get_db
 from .realtime import hub
 from .wakeup import dispatch_bell
-from .routers import auth, customer, dispatch, driver, drivers, realtime, staff, tariffs, traffic, vehicles
+from .routers import auth, customer, dispatch, driver, drivers, realtime, staff, stats, tariffs, traffic, vehicles
 
 log = logging.getLogger("taxiflow")
 SWEEP_SECONDS = 3
@@ -106,6 +106,7 @@ app.include_router(driver.router)
 app.include_router(dispatch.router)
 app.include_router(realtime.router)
 app.include_router(traffic.router)
+app.include_router(stats.router)
 
 
 @app.get("/api/health", tags=["Övervakning"])

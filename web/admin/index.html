@@ -30,6 +30,7 @@
         <button role="tab" data-tab="rides" aria-selected="false">Bokningar</button>
         <button role="tab" data-tab="tariffs" aria-selected="false">Priser</button>
         <button role="tab" data-tab="staff" aria-selected="false">Personal</button>
+        <button role="tab" data-tab="stats" aria-selected="false">Statistik</button>
         <button role="tab" data-tab="audit" aria-selected="false">Händelselogg</button>
       </nav>
       <div class="who"><a class="btn btn-quiet" href="/traffic/" target="_blank" rel="noopener">Trafikledning</a><span id="who-name"></span><button class="btn btn-quiet" id="logout">Logga ut</button></div>
@@ -148,6 +149,56 @@
             <thead><tr><th>Namn</th><th>E-post</th><th>Roll</th><th>Status</th><th>Senast inloggad</th><th><span class="sr">Åtgärder</span></th></tr></thead>
             <tbody id="staff-rows"></tbody>
           </table>
+        </div>
+      </section>
+
+      <!-- Statistics -->
+      <section id="tab-stats" class="tab-panel" hidden>
+        <div class="panel-head">
+          <div>
+            <h1>Statistik</h1>
+            <p class="summary" id="stats-summary"></p>
+          </div>
+          <label class="period">Period
+            <select id="stats-period">
+              <option value="1">Idag</option>
+              <option value="7" selected>Senaste 7 dagarna</option>
+              <option value="30">Senaste 30 dagarna</option>
+            </select>
+          </label>
+        </div>
+        <div class="kpis" id="stats-kpis"></div>
+        <div class="charts">
+          <figure class="chart-card" id="card-days">
+            <figcaption><h2>Klara resor per dag</h2><p class="summary">Resor som körts färdigt, efter bokningsdag.</p></figcaption>
+            <div class="chart" id="chart-days"></div>
+            <details><summary>Visa som tabell</summary><table class="mini"><thead><tr><th>Dag</th><th class="num">Resor</th><th class="num">Intäkter</th></tr></thead><tbody id="table-days"></tbody></table></details>
+          </figure>
+          <figure class="chart-card">
+            <figcaption><h2>Bokningar per timme på dygnet</h2><p class="summary">När kunderna bokar, alla dagar i perioden sammanlagt.</p></figcaption>
+            <div class="chart" id="chart-hours"></div>
+            <details><summary>Visa som tabell</summary><table class="mini"><thead><tr><th>Timme</th><th class="num">Bokningar</th></tr></thead><tbody id="table-hours"></tbody></table></details>
+          </figure>
+        </div>
+        <div class="two-col">
+          <div>
+            <h2 class="section-title">Bilar</h2>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Bil</th><th class="num">Klara resor</th><th class="num">Intäkter</th><th class="num">Erbjudanden</th><th class="num">Tackade ja</th></tr></thead>
+                <tbody id="stats-cars"></tbody>
+              </table>
+            </div>
+          </div>
+          <div>
+            <h2 class="section-title">Populäraste upphämtningsplatser</h2>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Plats</th><th class="num">Bokningar</th></tr></thead>
+                <tbody id="stats-places"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </section>
 

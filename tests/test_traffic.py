@@ -265,3 +265,58 @@ def test_health_reports_the_dispatcher(client, world):
         monitor.run_round(db)
     body = client.get("/api/health").json()
     assert body["status"] == "ok" and body["dispatch"]["mode"] == "auto" and body["dispatch"]["failures"] == 0
+
+
+# ---------- Step 6: traffic control ends a shift ----------
+
+def test_traffic_control_can_end_a_dead_shift_and_the_alarm_goes_away(client, world):
+    shift = on_shift(client, world, "d1", 101, near(1))
+    set_shift(shift, position_at=ago(hours=24))
+    assert f"car_lost_contact:{shift}" in evaluate()
+    assert "24 h" in evaluate()[f"car_lost_contact:{shift}"][1]
+    response = client.post(f"/api/traffic/shifts/{shift}/end", json={"reason": "Tappade kontakten"},
+                           headers=world["operator"])
+    assert response.status_code == 200 and response.json()["ride_returned"] is None
+    assert f"car_lost_contact:{shift}" not in evaluate()
+    assert client.get("/api/driver/state", headers=world["d1"]).json()["shift"] is None
+    actions = [e["action"] for e in client.get("/api/admin/audit", headers=world["admin"]).json()]
+    assert "shift.ended_by_staff" in actions
+
+
+def test_a_ride_on_its_way_goes_back_in_the_queue_and_to_another_car(client, world):
+    switch(client, world, True)
+    dead = on_shift(client, world, "d1", 101, near(1))
+    ride = book(client, world)
+    run()
+    client.post(f"/api/driver/rides/{ride['id']}/accept", headers=world["d1"])
+    client.post(f"/api/driver/rides/{ride['id']}/arrived", headers=world["d1"])
+    result = client.post(f"/api/traffic/shifts/{dead}/end", json={"reason": "Telefonen dog"},
+                         headers=world["operator"]).json()
+    assert result["ride_returned"] == ride["id"]
+    with SessionLocal() as db:
+        back = db.get(Ride, ride["id"])
+        assert back.status.value == "booked" and back.shift_id is None and back.arrived_at is None
+    other = on_shift(client, world, "d3", 103, near(2))
+    assert run() == [(ride["id"], other)]
+
+
+def test_a_shift_with_the_customer_on_board_cannot_be_ended(client, world):
+    shift = on_shift(client, world, "d1", 101, near(1))
+    ride = book(client, world)
+    client.post(f"/api/dispatch/rides/{ride['id']}/assign", json={"shift_id": shift}, headers=world["operator"])
+    for step in ("accept", "arrived", "start"):
+        client.post(f"/api/driver/rides/{ride['id']}/{step}", headers=world["d1"])
+    response = client.post(f"/api/traffic/shifts/{shift}/end", json={"reason": "test"}, headers=world["operator"])
+    assert response.status_code == 409 and "kund" in response.json()["detail"]
+
+
+def test_only_staff_can_end_shifts(client, world):
+    shift = on_shift(client, world, "d1", 101, near(1))
+    assert client.post(f"/api/traffic/shifts/{shift}/end", json={"reason": "nej"},
+                       headers=world["d3"]).status_code == 403
+
+
+@pytest.mark.parametrize("seconds, text", [(30, "under 1 min"), (7 * 60, "7 min"), (65 * 60, "1 h 5 min"),
+                                           (120 * 60, "2 h"), (1461 * 60, "24 h")])
+def test_long_times_read_in_hours(seconds, text):
+    assert monitor.minutes(seconds) == text

@@ -62,9 +62,13 @@ async function api(path, { method = "GET", body, form } = {}) {
 }
 
 const nowMs = () => Date.now() + clockOffset;
+/** 7 min, 1 h 5 min, 24 h – long times in hours, like the server's alarm texts. */
 function minutesText(seconds) {
   const m = Math.floor(Math.max(0, seconds) / 60);
-  return m < 1 ? "under 1 min" : `${m} min`;
+  if (m < 1) return "under 1 min";
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60), rest = m % 60;
+  return rest === 0 || h >= 10 ? `${h} h` : `${h} h ${rest} min`;
 }
 function agoText(iso) { return minutesText((nowMs() - new Date(iso)) / 1000) + " sedan"; }
 function place(address) { return address.split(",")[0]; }
@@ -377,6 +381,8 @@ function renderAlarms() {
         el("span", { class: "item-sub" }, a.acknowledged_at ? `Kvitterat ${fmtTime.format(new Date(a.acknowledged_at))}` : ""),
         el("span", { class: "actions", style: "margin:0" },
           target && el("button", { class: "btn btn-small", type: "button", onclick: () => select(...target) }, "Visa"),
+          a.kind === "car_lost_contact" && el("button", { class: "btn btn-small btn-danger", type: "button",
+            onclick: () => { const car = data.cars.find((c) => c.id === a.shift_id); if (car) endShift(car); } }, "Avsluta passet"),
           a.kind === "dispatch_fallback" && el("button", { class: "btn btn-small btn-primary", type: "button", onclick: resume }, "Återgå till automatik"),
           !a.acknowledged_at && el("button", { class: "btn btn-small", type: "button", onclick: () => acknowledge(a) }, "Kvittera")))));
   }
@@ -527,7 +533,8 @@ function carDetails(c) {
       el("button", { class: "sel-close", type: "button", "aria-label": "Stäng", onclick: closeSelected }, "×")),
     facts,
     el("div", { class: "actions" },
-      ride && el("button", { class: "btn", type: "button", onclick: () => select("ride", ride.id) }, "Visa resan")));
+      ride && el("button", { class: "btn", type: "button", onclick: () => select("ride", ride.id) }, "Visa resan"),
+      el("button", { class: "btn btn-danger", type: "button", onclick: () => endShift(c) }, "Avsluta passet")));
 }
 
 // ---------- Actions ----------
@@ -547,6 +554,26 @@ async function cancelRide(ride) {
   try {
     await api(`/api/dispatch/rides/${ride.id}/cancel`, { method: "POST", body: { reason } });
     toast(`Resa ${ride.id} är avbokad.`);
+    await load();
+  } catch (err) { toast(err.message, true); }
+}
+
+/** For a car whose phone died, or a pass left open: the driver is logged out of the car,
+    and a ride it had (unless the customer is in the car) goes back in the queue. */
+async function endShift(car) {
+  const ride = car.ride_id ? data.rides.find((r) => r.id === car.ride_id) : null;
+  if (ride?.status === "on_trip") {
+    toast(`Bil ${car.car_number} kör en kund just nu. Ring föraren och be hen avsluta resan först.`, true);
+    return;
+  }
+  const extra = ride ? ` Resa ${ride.id} går tillbaka i kön och skickas till en annan bil.` : "";
+  const reason = prompt(`Avsluta passet för bil ${car.car_number} (${car.driver_name})?${extra}\n\nSkriv en kort orsak:`,
+                        car.lost_contact ? "Tappade kontakten" : "Avslutat av trafikledningen");
+  if (reason === null) return;
+  try {
+    const result = await api(`/api/traffic/shifts/${car.id}/end`, { method: "POST", body: { reason: reason || "Avslutat av trafikledningen" } });
+    toast(result.ride_returned ? `Passet är avslutat. Resa ${result.ride_returned} väntar på en ny bil.` : "Passet är avslutat.");
+    if (selected?.type === "car" && selected.id === car.id) selected = null;
     await load();
   } catch (err) { toast(err.message, true); }
 }

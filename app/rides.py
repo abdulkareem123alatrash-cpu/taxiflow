@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from . import geo, pricing
+from . import audit, geo, pricing
 from .models import Ride, RideEvent, RideStatus, Shift, ShiftStatus, User, VehicleClass
 from .realtime import hub
 from .wakeup import dispatch_bell
@@ -243,6 +243,33 @@ def cancel(db: Session, ride: Ride, actor: User, reason: str) -> None:
         hub.publish_from_thread(f"user:{driver_id}", {"type": "ride.cancelled", "ride_id": ride.id})
     if shift is not None:
         notify_shift(shift)
+
+
+def end_shift_by_staff(db: Session, shift: Shift, actor: User, reason: str) -> int | None:
+    """Traffic control ends a shift – typically a car whose phone died or a pass left open.
+    A ride the car was offered, on its way to or waiting at goes back in the queue so another
+    car can take it. Not while a customer is in the car. Returns the id of a ride sent back."""
+    if shift.ended_at is not None:
+        raise RideError("Passet är redan avslutat.")
+    ride = current_ride(db, shift)
+    driver_id = shift.driver_id
+    if ride is not None:
+        if ride.status == RideStatus.on_trip:
+            raise RideError("Bilen kör en kund just nu. Ring föraren och be hen avsluta resan först.")
+        _release(ride, None)
+        ride.status = RideStatus.booked
+        ride.accepted_at = ride.arrived_at = None
+        record(db, ride, "returned_to_queue", actor, shift, reason=reason)
+    shift.ended_at = now()
+    audit.log(db, actor, "shift.ended_by_staff", "shift", shift.id, reason=reason,
+              car_number=shift.vehicle.car_number, ride_returned=ride.id if ride else None)
+    db.commit()
+    if ride is not None:
+        notify(ride)
+    hub.publish_from_thread(f"user:{driver_id}", {"type": "shift.ended_by_staff", "reason": reason})
+    hub.publish_from_thread("staff", {"type": "shift.ended", "shift_id": shift.id})
+    dispatch_bell.ring()
+    return ride.id if ride else None
 
 
 def _expect(ride: Ride, shift: Shift, status: RideStatus) -> None:
