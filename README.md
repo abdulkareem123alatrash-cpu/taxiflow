@@ -15,7 +15,7 @@ A portfolio project built step by step with FastAPI and PostgreSQL. The taxi com
 | **Real-time updates** | Everyone | ✅ WebSockets: the customer follows the car on the map, admin sees bookings change live |
 | **Automatic dispatch** | The system | ✅ Sends each booking to the best free car in under a second, explains every choice |
 | **Simulator** | Demo and testing | ✅ Taxis driving in Sundsvall and customers booking, all through the real API |
-| **Traffic control** | Operators | 🟡 Manual dispatch and an on/off switch for automatic dispatch; live map and alarms come in step 5 |
+| **Traffic control** | Operators | ✅ Live map of every car, alarms, manual dispatch and fallback mode |
 | **Statistics** | The company | 🔜 Rides per hour, waiting times, revenue |
 
 ### Roadmap
@@ -24,7 +24,7 @@ A portfolio project built step by step with FastAPI and PostgreSQL. The taxi com
 - [x] **Step 2 – Pricing engine and customer booking**
 - [x] **Step 3 – Driver app and real-time updates (WebSockets)**
 - [x] **Step 4 – Automatic dispatch and a simulator with cars driving in Västernorrland**
-- [ ] Step 5 – Traffic control, monitoring and fallback to manual dispatch
+- [x] **Step 5 – Traffic control, monitoring and fallback to manual dispatch**
 - [ ] Step 6 – Statistics dashboard
 
 ## Step 1: what is built
@@ -128,6 +128,35 @@ python -m app.simulator --cars 12 --bookings-per-hour 120 --speed 5
 - **Stopping:** *Ctrl+C* stops new bookings and lets the cars finish their rides before they end their shifts. A summary shows bookings, offers, declines and the average time from booking until a car said yes.
 - **Limitation:** cars drive in straight lines (no road map), and `--speed` makes them faster than real life.
 
+## Step 5: what is built
+
+**Traffic control** at `/traffic/` is a control-room screen for traffic controllers and admins.
+- **Live map:** every car is drawn as a small roof sign with its number, coloured by status (free, offered, busy, break, lost contact). Customers waiting for a car show as pins with the minutes they have waited. Dashed lines show where each busy car is heading.
+- **Side panel** with three lists: alarms, rides (waiting, on the way, booked for later) and cars. Click a ride to see the customer, the trip and the price, then **send it to a car by hand**: free cars that can take it are listed nearest first. You can also cancel a ride with a reason.
+- **Top bar:** dispatch mode, free and busy cars, rides waiting, the live connection and the clock. Turn on sound for a short tone when a new critical alarm comes in, and the browser tab shows the number of open alarms.
+
+**Alarms** ([`app/monitor.py`](app/monitor.py)) are checked in every round of the background job:
+
+| Alarm | Warning | Critical |
+| --- | --- | --- |
+| Customer waiting for a car | 5 min | 10 min |
+| Ride booked for later without a car | 10 min before pickup | 5 min before pickup |
+| Car not sending its position | 2 min, free car | 2 min, car with a customer |
+| Three cars said no to a ride | ✓ | |
+| Car slow to reach the customer, or a trip far longer than planned | ✓ | |
+| Rides waiting 2 min and no free car | ✓ | |
+| Fallback mode | | ✓ |
+
+- **One alarm per problem:** an alarm is raised when a problem appears, updated while it lasts and resolved by itself when it is gone. A partial unique index in the database guarantees only one open alarm per problem.
+- **Acknowledge** ("I'm on it") quiets an alarm, but it alerts again if it gets worse, from warning to critical. Resolved alarms from the last 24 hours can be reviewed.
+
+**Fallback mode:** what happens when the automation breaks.
+- **Detection:** every dispatcher round reports success or failure. Three failures in a row, or no round for 30 seconds, switches the system to manual dispatch. A separate **watchdog** job catches the case where the background job hangs or dies.
+- **What traffic control sees:** a red banner with the time and the reason, and a critical alarm. The switch is written to the audit log as done by "System".
+- **No flapping:** the system never switches back by itself. A person decides when to trust the automation again (*Återgå till automatik*).
+- **Fire drill:** *Testa reservläget* (admins only) makes the dispatcher fail on purpose, so the whole chain can be shown and practised. It goes through the real detection, not a shortcut.
+- **Health check:** `/api/health` reports the dispatch mode, seconds since the last round, failures in a row and open alarms. It answers `degraded` in fallback mode, so an external monitor can alert too.
+
 ## Tech
 
 | Part | Choice |
@@ -137,7 +166,7 @@ python -m app.simulator --cars 12 --bookings-per-hour 120 --speed 5
 | Auth | JWT bearer tokens, bcrypt password hashes, role-based access |
 | Real time | WebSockets (FastAPI), with channels per user and for staff |
 | Frontend | Plain HTML/CSS/JavaScript; customer and driver apps are installable PWAs with a Leaflet + OpenStreetMap map |
-| Tests | pytest – 109 tests, run against PostgreSQL in GitHub Actions on every push |
+| Tests | pytest – 129 tests, run against PostgreSQL in GitHub Actions on every push |
 | Running | Docker and Docker Compose |
 
 ```
@@ -152,15 +181,17 @@ app/
 ├── pricing.py      tariffs, comparison price, signed quotes
 ├── geo.py          service area, popular places, route distance and time
 ├── rides.py        ride status rules, offers, receipts
-├── dispatcher.py   automatic dispatch: which car gets which ride
+├── dispatcher.py   automatic dispatch: which car gets which ride, fallback mode
+├── monitor.py      the background round, alarms and the watchdog
 ├── wakeup.py       wakes the dispatcher at once when something changes
 ├── simulator.py    simulated cars and customers using the API
 ├── realtime.py     WebSocket hub
 ├── cli.py          create-admin, seed-demo, seed-tariffs
-└── routers/        auth, drivers, vehicles, staff, tariffs, customer, driver, dispatch, realtime
+└── routers/        auth, drivers, vehicles, staff, tariffs, customer, driver, dispatch, traffic, realtime
 web/admin/          the admin web app
 web/app/            the customer app (PWA)
 web/driver/         the driver app (PWA)
+web/traffic/        the traffic control screen
 tests/              pytest
 ```
 
@@ -177,7 +208,8 @@ uvicorn app.main:app --reload
 
 - Customer app: http://127.0.0.1:8000/app/
 - Driver app: http://127.0.0.1:8000/driver/ (log in as a demo driver, turn on *Testläge* in the menu)
-- Simulator: in a second window, `python -m app.simulator`, then watch *Bokningar* in admin
+- Traffic control: http://127.0.0.1:8000/traffic/ (admin, or the demo operator `operator@demo.taxiflow.se`)
+- Simulator: in a second window, `python -m app.simulator`, then watch the traffic control screen
 - Admin: http://127.0.0.1:8000/admin/
 - API documentation (try every endpoint in the browser): http://127.0.0.1:8000/docs
 
@@ -207,7 +239,7 @@ To run them against PostgreSQL, set `TEST_DATABASE_URL`, for example
 - **Passwords are never shown twice or stored in plain text.**
 - **Every change goes through the audit log**, because a taxi company must be able to answer "who changed what, and why?".
 - **Dispatch you can explain:** a simple, readable rule (nearest in time, a capped fairness bonus) instead of a black box, and every offer saved with its reasons.
-- **Automation with a manual fallback:** traffic control can always switch automatic dispatch off and send rides by hand.
+- **Automation with a manual fallback:** traffic control can always switch automatic dispatch off and send rides by hand, and the system switches to manual by itself when the automation stops working, then waits for a person before switching back.
 - **The server refuses to start in production** without a real `SECRET_KEY` of at least 32 characters.
 
 ## Swedish taxi rules this system respects

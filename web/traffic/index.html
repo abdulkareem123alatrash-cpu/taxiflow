@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TaxiFlow Trafikledning</title>
+  <link rel="stylesheet" href="/app/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='8' y='30' width='84' height='40' rx='8' fill='%23FFC72C'/><text x='50' y='60' font-size='26' font-weight='700' text-anchor='middle' font-family='Arial'>TAXI</text></svg>">
+</head>
+<body>
+  <!-- ================= Login ================= -->
+  <main id="login-view" class="login" hidden>
+    <div class="roof" aria-hidden="true">TAXI</div>
+    <h1>Trafikledning</h1>
+    <p class="muted">För trafikledare och administratörer.</p>
+    <form id="login-form" class="stack">
+      <label>E-post <input name="username" type="email" autocomplete="username" required autofocus></label>
+      <label>Lösenord <input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="form-error" id="login-error" role="alert"></p>
+      <button class="btn btn-primary" type="submit">Logga in</button>
+    </form>
+  </main>
+
+  <!-- ================= Console ================= -->
+  <div id="app-view" class="console" hidden>
+    <header class="topbar">
+      <div class="brand"><span class="roof roof-small" aria-hidden="true">TAXI</span> Trafikledning</div>
+
+      <button class="mode" id="mode" type="button" aria-describedby="mode-help">
+        <span class="mode-dot" aria-hidden="true"></span><span id="mode-text">Hämtar …</span>
+      </button>
+      <span class="sr" id="mode-help">Slå på eller av automatisk utdelning</span>
+
+      <dl class="counts" aria-label="Läget just nu">
+        <div><dt>Lediga</dt><dd id="c-free">–</dd></div>
+        <div><dt>Upptagna</dt><dd id="c-busy">–</dd></div>
+        <div><dt>Rast</dt><dd id="c-break">–</dd></div>
+        <div><dt>Väntar på bil</dt><dd id="c-waiting">–</dd></div>
+      </dl>
+
+      <div class="top-right">
+        <span class="conn" id="conn" title="Live-anslutning"><span class="conn-dot" aria-hidden="true"></span><span id="conn-text">Ansluter</span></span>
+        <time class="clock" id="clock"></time>
+        <button class="btn btn-ghost" id="sound" type="button" aria-pressed="false">Ljud av</button>
+        <details class="menu">
+          <summary class="btn btn-ghost">Meny</summary>
+          <div class="menu-list">
+            <a href="/admin/" id="to-admin" hidden>Öppna admin</a>
+            <button type="button" id="history-open">Lösta larm (24 h)</button>
+            <button type="button" id="simulate" hidden>Testa reservläget</button>
+            <button type="button" id="logout">Logga ut <span class="muted" id="who"></span></button>
+          </div>
+        </details>
+      </div>
+    </header>
+
+    <div class="fallback" id="fallback" role="alert" hidden>
+      <div>
+        <strong>Reservläge sedan <span id="fb-since"></span>.</strong>
+        Den automatiska utdelningen slutade fungera, så inga resor skickas automatiskt. Skicka väntande resor för hand med <em>Skicka till bil</em>.
+        <span class="fb-reason" id="fb-reason"></span>
+      </div>
+      <button class="btn btn-primary" id="resume" type="button">Återgå till automatik</button>
+    </div>
+
+    <div class="workspace">
+      <div class="map-wrap">
+        <div id="map" aria-label="Karta med bilar och väntande kunder"></div>
+        <ul class="legend" aria-label="Förklaring">
+          <li><span class="key k-available"></span>Ledig</li>
+          <li><span class="key k-offered"></span>Erbjuden</li>
+          <li><span class="key k-busy"></span>Upptagen</li>
+          <li><span class="key k-on_break"></span>Rast</li>
+          <li><span class="key k-lost"></span>Tappat kontakt</li>
+          <li><span class="key k-ride"></span>Kund väntar (min)</li>
+        </ul>
+      </div>
+
+      <aside class="side">
+        <section class="selected" id="selected" hidden aria-live="polite"></section>
+
+        <nav class="side-tabs" role="tablist" aria-label="Listor">
+          <button role="tab" data-list="alarms" aria-selected="true">Larm <span class="pill" id="n-alarms">0</span></button>
+          <button role="tab" data-list="rides" aria-selected="false">Resor <span class="pill pill-plain" id="n-rides">0</span></button>
+          <button role="tab" data-list="cars" aria-selected="false">Bilar <span class="pill pill-plain" id="n-cars">0</span></button>
+        </nav>
+
+        <div class="list" id="list-alarms" aria-live="polite"></div>
+        <div class="list" id="list-rides" hidden></div>
+        <div class="list" id="list-cars" hidden></div>
+      </aside>
+    </div>
+  </div>
+
+  <dialog id="history-dialog" class="dialog">
+    <h2>Lösta larm, senaste 24 timmarna</h2>
+    <div id="history-list" class="history"></div>
+    <form method="dialog"><button class="btn">Stäng</button></form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script src="/app/vendor/leaflet/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

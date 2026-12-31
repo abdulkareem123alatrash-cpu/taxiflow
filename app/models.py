@@ -259,3 +259,41 @@ class SystemSetting(Base):
     value: Mapped[dict] = mapped_column(JSON)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+
+
+# ---------------------------------------------------------------------------
+# Step 5: alarms for traffic control
+# ---------------------------------------------------------------------------
+
+class AlarmSeverity(str, enum.Enum):
+    warning = "warning"     # needs attention soon
+    critical = "critical"   # needs attention now
+
+
+class Alarm(Base):
+    """Something traffic control should look at: a customer waiting too long, a car
+    that stopped sending its position, automatic dispatch that stopped working …
+
+    The monitor raises an alarm when a problem appears, updates it while it lasts and
+    marks it resolved when it is gone. A traffic controller can acknowledge it ("I'm
+    on it"); if it gets worse, it alerts again. The key ("ride_waiting:42") makes sure
+    there is only one open alarm per problem."""
+    __tablename__ = "alarms"
+    __table_args__ = (
+        Index("uq_open_alarm_key", "key", unique=True,
+              postgresql_where=text("resolved_at IS NULL"), sqlite_where=text("resolved_at IS NULL")),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(80), index=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    severity: Mapped[AlarmSeverity] = mapped_column(Enum(AlarmSeverity, name="alarm_severity"))
+    message: Mapped[str] = mapped_column(String(300))
+    ride_id: Mapped[int | None] = mapped_column(ForeignKey("rides.id"))
+    shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"))
+    details: Mapped[dict] = mapped_column(JSON, default=dict)
+    raised_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    acknowledged_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

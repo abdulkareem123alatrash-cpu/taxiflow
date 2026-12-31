@@ -44,27 +44,97 @@ IDLE_BONUS_PER_MIN_S = 20      # fairness: every minute free counts as 20 s near
 IDLE_BONUS_MAX_S = 5 * 60      # … up to 5 minutes
 
 SETTING_KEY = "auto_dispatch"
+FALLBACK_KEY = "dispatch_fallback"
+FAILURES_FOR_FALLBACK = 3      # this many failed rounds in a row → fallback mode
+HEARTBEAT_MAX_S = 30           # no round at all for this long → fallback mode
+
+
+class Health:
+    """How the dispatcher is doing, kept in memory by the server process.
+
+    Every round reports ok or failed. Three failures in a row, or no round for
+    30 seconds (the background job hung or died), switch the system to fallback
+    mode: automatic dispatch stops and traffic control sends rides by hand."""
+
+    def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
+        self.last_round_at: datetime | None = None
+        self.last_ok_at: datetime | None = None
+        self.last_error: str | None = None
+        self.failures = 0
+        self.simulate_failure = False     # set by "Testa reservläget" in traffic control
+
+    def ok(self, at: datetime) -> None:
+        self.last_round_at = self.last_ok_at = at
+        self.failures = 0
+        self.last_error = None
+
+    def failed(self, at: datetime, error: Exception) -> None:
+        self.last_round_at = at
+        self.failures += 1
+        self.last_error = f"{type(error).__name__}: {error}"[:200]
+
+
+health = Health()
 
 
 # ---------- On or off ----------
 
-def is_enabled(db: Session) -> bool:
+def switched_on(db: Session) -> bool:
+    """Has traffic control left automatic dispatch on?"""
     setting = db.get(SystemSetting, SETTING_KEY)
     if setting is None:
         return get_settings().auto_dispatch
     return bool(setting.value.get("on"))
 
 
-def set_enabled(db: Session, on: bool, actor: User) -> None:
-    before = is_enabled(db)
-    setting = db.get(SystemSetting, SETTING_KEY)
+def fallback(db: Session) -> dict | None:
+    """The fallback state ({"since", "reason"}) when the system has switched to manual by itself."""
+    setting = db.get(SystemSetting, FALLBACK_KEY)
+    return setting.value if setting is not None and setting.value.get("active") else None
+
+
+def is_enabled(db: Session) -> bool:
+    """Should the dispatcher work: switched on and not in fallback mode."""
+    return switched_on(db) and fallback(db) is None
+
+
+def _put(db: Session, key: str, value: dict, actor: User | None) -> None:
+    setting = db.get(SystemSetting, key)
     if setting is None:
-        setting = SystemSetting(key=SETTING_KEY, value={})
+        setting = SystemSetting(key=key, value={})
         db.add(setting)
-    setting.value = {"on": on}
-    setting.updated_by = actor.id
-    audit.log(db, actor, "dispatch.auto_on" if on else "dispatch.auto_off", "setting", None, before=before)
+    setting.value = value
+    setting.updated_by = actor.id if actor else None
+
+
+def set_enabled(db: Session, on: bool, actor: User) -> None:
+    """Switch automatic dispatch on or off. Switching it on also ends fallback mode:
+    a person has looked at the problem and chosen to try the automation again."""
+    before = switched_on(db)
+    was_fallback = fallback(db)
+    _put(db, SETTING_KEY, {"on": on}, actor)
+    if was_fallback:           # a person has taken over: fallback mode ends either way
+        _put(db, FALLBACK_KEY, {"active": False}, actor)
+        health.reset()
+    if on and was_fallback:
+        audit.log(db, actor, "dispatch.resumed", "setting", None, fallback_reason=was_fallback.get("reason"))
+    else:
+        audit.log(db, actor, "dispatch.auto_on" if on else "dispatch.auto_off", "setting", None, before=before)
     db.commit()
+
+
+def enter_fallback(db: Session, reason: str, at: datetime | None = None) -> bool:
+    """Stop automatic dispatch because it is not working. Returns True if this started fallback mode."""
+    if fallback(db) is not None or not switched_on(db):
+        return False          # already in fallback, or switched off by a person: nothing to take over
+    at = at or rides.now()
+    _put(db, FALLBACK_KEY, {"active": True, "since": at.isoformat(), "reason": reason}, None)
+    audit.log(db, None, "dispatch.fallback_on", "setting", None, reason=reason)
+    db.commit()
+    return True
 
 
 # ---------- Choosing ----------
@@ -141,6 +211,8 @@ def run_once(db: Session, at: datetime | None = None) -> list[tuple[int, int]]:
     """Offer every due ride to the best free car. Returns (ride id, shift id) pairs."""
     if not is_enabled(db):
         return []
+    if health.simulate_failure:
+        raise RuntimeError("Simulerat fel (Testa reservläget)")
     at = at or rides.now()
     cars = free_cars(db, at)
     if not cars:
@@ -182,8 +254,16 @@ def status(db: Session) -> dict:
     waiting = db.scalars(select(Ride).where(Ride.status == RideStatus.booked)).all()
     due = [r for r in waiting if rides.aware(r.pickup_at) <= at + timedelta(seconds=PREBOOK_LEAD_S)]
     oldest = min((rides.aware(r.pickup_at) for r in due), default=None)
+    fb = fallback(db)
+    on = switched_on(db)
+    last = health.last_round_at
     return {
-        "auto_dispatch": is_enabled(db),
+        "mode": "fallback" if fb else "auto" if on else "manual",
+        "fallback_since": fb.get("since") if fb else None,
+        "fallback_reason": fb.get("reason") if fb else None,
+        "last_round_s": int((at - last).total_seconds()) if last else None,
+        "failures": health.failures,
+        "auto_dispatch": on and fb is None,
         "free_cars": len(free_cars(db, at)),
         "waiting_rides": len(due),
         "prebooked_later": len(waiting) - len(due),

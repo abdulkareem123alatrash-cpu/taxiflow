@@ -391,9 +391,11 @@ function minutes(seconds) {
 function renderDispatch(st) {
   $("#auto-dispatch").checked = st.auto_dispatch;
   const state = $("#auto-state");
-  state.textContent = st.auto_dispatch
-    ? "På – varje bokning skickas till närmaste lediga bil"
-    : "Av – skicka bokningarna för hand med Skicka till bil";
+  state.textContent = st.mode === "fallback"
+    ? "Reservläge – automatiken slutade fungera. Skicka för hand, eller slå på igen för att återgå."
+    : st.auto_dispatch
+      ? "På – varje bokning skickas till närmaste lediga bil"
+      : "Av – skicka bokningarna för hand med Skicka till bil";
   state.classList.toggle("off", !st.auto_dispatch);
   $("#ds-free").textContent = st.free_cars;
   $("#ds-waiting").textContent = st.waiting_rides;
@@ -613,6 +615,9 @@ const ACTIONS = {
   "ride.dispatched_manually": "Skickade resa till bil",
   "dispatch.auto_on": "Slog på automatisk utdelning",
   "dispatch.auto_off": "Stängde av automatisk utdelning",
+  "dispatch.fallback_on": "Reservläge: automatiken slutade fungera",
+  "dispatch.resumed": "Återgick till automatisk utdelning",
+  "dispatch.failure_simulated": "Testade reservläget",
 };
 
 const ENTITIES = { driver: "Förare", vehicle: "Bil", user: "Konto", ride: "Resa", tariff: "Taxa", shift: "Körpass", setting: "Inställning" };

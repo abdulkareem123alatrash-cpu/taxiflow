@@ -20,11 +20,11 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .config import check_production_settings, get_settings
-from . import dispatcher, rides
+from . import dispatcher, monitor
 from .db import SessionLocal, create_tables, get_db
 from .realtime import hub
 from .wakeup import dispatch_bell
-from .routers import auth, customer, dispatch, driver, drivers, realtime, staff, tariffs, vehicles
+from .routers import auth, customer, dispatch, driver, drivers, realtime, staff, tariffs, traffic, vehicles
 
 log = logging.getLogger("taxiflow")
 SWEEP_SECONDS = 3
@@ -35,15 +35,33 @@ settings = get_settings()
 check_production_settings(settings)
 
 
+WATCHDOG_SECONDS = 5
+
+
 def sweep_once() -> None:
     with SessionLocal() as db:
-        rides.expire_offers(db)       # offers nobody answered go back in the queue …
-        dispatcher.run_once(db)       # … and every waiting ride is offered to the best free car
+        monitor.run_round(db)         # expire offers, dispatch, raise and resolve alarms
+
+
+def watch_once() -> None:
+    with SessionLocal() as db:
+        monitor.check_heartbeat(db)   # has the background job stopped? Then switch to fallback mode
+
+
+async def watchdog() -> None:
+    """A second, separate job that only checks that the first one is still running."""
+    loop = asyncio.get_running_loop()
+    while True:
+        await asyncio.sleep(WATCHDOG_SECONDS)
+        try:
+            await loop.run_in_executor(None, watch_once)
+        except Exception:  # noqa: BLE001
+            log.exception("Watchdog failed")
 
 
 async def sweeper() -> None:
     """Background job: every few seconds – or at once when the doorbell rings –
-    expire old offers and run the automatic dispatcher."""
+    expire old offers, run the automatic dispatcher and check for alarms."""
     loop = asyncio.get_running_loop()
     while True:
         try:
@@ -59,11 +77,14 @@ async def lifespan(_app: FastAPI):
     create_tables()          # create missing tables and columns when the server starts
     hub.bind_loop(asyncio.get_running_loop())
     dispatch_bell.bind(asyncio.get_running_loop())
-    task = asyncio.create_task(sweeper())
+    dispatcher.health.reset()
+    tasks = [asyncio.create_task(sweeper()), asyncio.create_task(watchdog())]
     yield
-    task.cancel()
-    with suppress(asyncio.CancelledError):
-        await task
+    for task in tasks:
+        task.cancel()
+    for task in tasks:
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 app = FastAPI(
@@ -84,13 +105,19 @@ app.include_router(customer.router)
 app.include_router(driver.router)
 app.include_router(dispatch.router)
 app.include_router(realtime.router)
+app.include_router(traffic.router)
 
 
 @app.get("/api/health", tags=["Övervakning"])
 def health(db: Session = Depends(get_db)):
-    """Used by monitoring: is the API up and can it reach the database?"""
+    """Used by monitoring: is the API up, can it reach the database, and is dispatch working?
+    "degraded" = the system works but has switched to manual dispatch (fallback mode)."""
     db.execute(text("SELECT 1"))
-    return {"status": "ok", "app": settings.app_name, "live_connections": hub.connections()}
+    st = dispatcher.status(db)
+    return {"status": "degraded" if st["mode"] == "fallback" else "ok", "app": settings.app_name,
+            "live_connections": hub.connections(),
+            "dispatch": {"mode": st["mode"], "last_round_s": st["last_round_s"], "failures": st["failures"]},
+            "open_alarms": len(monitor.open_alarms(db))}
 
 
 @app.middleware("http")
@@ -110,3 +137,4 @@ def root():
 app.mount("/admin", StaticFiles(directory=WEB / "admin", html=True), name="admin")
 app.mount("/app", StaticFiles(directory=WEB / "app", html=True), name="customer-app")
 app.mount("/driver", StaticFiles(directory=WEB / "driver", html=True), name="driver-app")
+app.mount("/traffic", StaticFiles(directory=WEB / "traffic", html=True), name="traffic-control")
