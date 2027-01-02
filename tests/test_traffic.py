@@ -75,6 +75,16 @@ def test_overview_shows_cars_rides_and_who_has_what(client, world):
     assert data["dispatch"]["mode"] == "auto"
 
 
+def test_times_are_sent_with_their_time_zone(client, world):
+    """SQLite forgets the zone. Without it a browser in Sweden reads UTC as local time
+    and every "minutes ago" is an hour wrong."""
+    on_shift(client, world, "d1", 101, near(1))
+    book(client, world)
+    data = client.get("/api/traffic/overview", headers=world["operator"]).json()
+    for moment in (data["cars"][0]["started_at"], data["cars"][0]["position_at"], data["rides"][0]["created_at"]):
+        assert datetime.fromisoformat(moment).utcoffset() == timedelta(0)
+
+
 # ---------- Alarms ----------
 
 def test_a_customer_waiting_five_minutes_raises_an_alarm_that_grows_and_goes_away(client, world):

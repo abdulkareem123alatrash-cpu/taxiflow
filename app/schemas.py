@@ -248,6 +248,9 @@ class AdminRideOut(RideOut):
     customer_name: str
     customer_phone: str
     car_number: int | None = None       # the car that has (or is offered) the ride
+    gps_suspect: bool = False
+    gps_note: str | None = None
+    distance_source: str | None = None
 
 
 class CancelRide(BaseModel):
@@ -297,6 +300,8 @@ class Position(BaseModel):
     lon: float = Field(ge=-180, le=180)
     heading: float | None = Field(default=None, ge=0, le=360)
     speed_kmh: float | None = Field(default=None, ge=0, le=300)
+    accuracy_m: float | None = Field(default=None, ge=0, le=10_000)    # the phone's own accuracy estimate
+    odometer_m: float | None = Field(default=None, ge=0)               # the taximeter's distance counter
 
 
 class AvailableVehicle(ORM):
@@ -333,6 +338,7 @@ class Receipt(BaseModel):
     vat_rate_percent: int
     vat_ore: int
     price_type: str
+    distance_source: str = "gps"         # taxameter, gps or plan
 
 
 # ---------- Step 4: automatic dispatch ----------

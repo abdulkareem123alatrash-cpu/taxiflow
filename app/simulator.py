@@ -18,6 +18,15 @@ Everything goes through the real API, exactly like the apps:
 So watching the simulator is watching the real system: automatic dispatch,
 offers timing out, receipts, the admin updating live. Cars drive in straight
 lines (no road map), --speed makes them drive faster than real life.
+
+Every car has a taximeter and a phone GPS with a few metres of noise. With
+--spoofers N, N of the cars cheat with a GPS spoofing app, so GPS Guard has
+something to catch:
+  * while free, now and then the phone claims the car is standing at a popular
+    place far away (to get the next customer there), then jumps back;
+  * on a customer trip the phone zigzags sideways, so the GPS route gets longer
+    than the one driven (the taximeter knows better).
+    python -m app.simulator --spoofers 2 --speed 1
 Stop with Ctrl+C: no new bookings are made and the cars finish the ride they
 have, then end their shifts. Press Ctrl+C again to stop at once – unfinished
 rides are then carried on by the next run.
@@ -56,10 +65,13 @@ FAR_PLACES = [p for p in PLACES if p["name"].startswith(("Sundsvall-Timrå", "Ti
 CITY_KMH, ROAD_KMH, IDLE_KMH = 40, 80, 25
 ARRIVE_M = 25                    # close enough to the stop to say "I'm here"
 POLL_S, POSITION_S = 2, 2
+GPS_NOISE_M = 3                  # a phone's GPS wanders a few metres
+ZIGZAG_M = 35                    # how far sideways a cheating car's GPS swings on a trip
+FAKE_STAND_S = (60, 180)         # how long a cheating car pretends to stand somewhere else
 CUSTOMERS = 25
 
 stats = {"booked": 0, "offers": 0, "accepted": 0, "declined": 0, "ignored": 0, "completed": 0,
-         "cancelled": 0, "waits": []}
+         "cancelled": 0, "waits": [], "fakes": 0}
 booked_at: dict[int, float] = {}
 quiet = False
 
@@ -137,6 +149,11 @@ class Car:
     wait_until: float = 0.0
     break_until: float = 0.0
     draining: bool = False          # stopping: finish the current ride, take no new ones
+    spoofer: bool = False           # cheats with a GPS spoofing app
+    odometer: float = 0.0           # the taximeter: metres really driven
+    noise: list = field(default_factory=lambda: [0.0, 0.0])
+    fake: tuple | None = None       # (lat, lon, until) while pretending to stand elsewhere
+    zig: int = 1
 
     async def start(self, vehicle_id: int | None) -> bool:
         login = await self.api.login()
@@ -153,6 +170,7 @@ class Car:
                 return False
             state = response.json()
         self.read_state(state)
+        self.odometer = self.rng.uniform(2e7, 3e8)       # 20 000–300 000 km on the clock
         if self.shift.get("lat") is not None:
             self.lat, self.lon = self.shift["lat"], self.shift["lon"]
         else:
@@ -169,9 +187,47 @@ class Car:
         if self.shift:
             self.car_number = self.shift["car_number"]
 
+    def reported(self, kmh: float) -> tuple[float, float, float]:
+        """What the phone says: the true position plus slowly wandering noise – or, for a
+        cheating car, what the spoofing app makes it say. Speeds are real-time speeds
+        (--speed included), the same clock the server and the taximeter go by."""
+        self.noise = [0.8 * n + self.rng.gauss(0, GPS_NOISE_M * 0.6) for n in self.noise]
+        north, east = self.noise
+        speed = kmh * self.speed
+        status = self.ride["status"] if self.ride else None
+        if self.spoofer and status == "on_trip" and kmh:
+            # Zigzag across the road: each report a bit to the other side
+            self.zig = -self.zig
+            side = math.radians(self.heading + 90)
+            north += self.zig * ZIGZAG_M * math.cos(side)
+            east += self.zig * ZIGZAG_M * math.sin(side)
+        elif self.spoofer and status is None and self.shift and self.shift["status"] == "available":
+            now = time.monotonic()
+            if self.fake and now > self.fake[2]:
+                say(f"Bil {self.car_number} (fuskar): GPS:en hoppar tillbaka till där bilen faktiskt är.")
+                self.fake = None
+            elif self.fake is None and self.rng.random() < 0.04:
+                name, hlat, hlon = pick_hotspot(self.rng)
+                if haversine_m(self.lat, self.lon, hlat, hlon) > 1500:
+                    flat, flon = jitter(hlat, hlon, 100, self.rng)
+                    self.fake = (flat, flon, now + self.rng.uniform(*FAKE_STAND_S) / self.speed)
+                    stats["fakes"] += 1
+                    say(f"Bil {self.car_number} (fuskar): GPS:en säger att bilen står vid {name}.")
+            if self.fake:
+                lat, lon = self.fake[0], self.fake[1]
+                return (lat + north / 111_200, lon + east / (111_200 * math.cos(math.radians(lat))), 0.0)
+        else:
+            self.fake = None
+        lat = self.lat + north / 111_200
+        lon = self.lon + east / (111_200 * math.cos(math.radians(self.lat)))
+        return lat, lon, max(0.0, speed + self.rng.gauss(0, 1.5)) if speed else 0.0
+
     async def send_position(self, kmh: float) -> None:
+        lat, lon, speed = self.reported(kmh)
         await self.api.call("POST", "/api/driver/position",
-                            json={"lat": self.lat, "lon": self.lon, "heading": round(self.heading), "speed_kmh": kmh})
+                            json={"lat": lat, "lon": lon, "heading": round(self.heading), "speed_kmh": round(speed, 1),
+                                  "accuracy_m": self.rng.choice([3, 4, 5, 6, 8, 10]),
+                                  "odometer_m": round(self.odometer, 1)})
 
     async def step(self, path: str, label: str) -> None:
         response = await self.api.call("POST", path)
@@ -210,7 +266,9 @@ class Car:
     def drive(self, tlat: float, tlon: float, dt: float, kmh_city: float = CITY_KMH) -> float:
         far = haversine_m(self.lat, self.lon, tlat, tlon) > 3000
         kmh = ROAD_KMH if far and kmh_city == CITY_KMH else kmh_city
+        before = self.lat, self.lon
         self.lat, self.lon, self.heading = step_towards(self.lat, self.lon, tlat, tlon, kmh / 3.6 * self.speed * dt)
+        self.odometer += haversine_m(*before, self.lat, self.lon)
         return kmh
 
     async def run(self) -> None:
@@ -271,8 +329,8 @@ class Car:
                     self.idle_target = jitter(hlat, hlon, 300, self.rng)
                 if haversine_m(self.lat, self.lon, *self.idle_target) > 10:
                     kmh = self.drive(*self.idle_target, dt, IDLE_KMH)
-            # Every 2 s while moving; a standing car only every 20 s (still fresh enough for dispatch)
-            if now - last_position >= (POSITION_S if kmh else 20):
+            # Every 2 s, standing or not: GPS Guard needs a steady stream to compare with the taximeter
+            if now - last_position >= POSITION_S:
                 await self.send_position(kmh)
                 last_position = now
 
@@ -439,7 +497,7 @@ async def simulate(args, password: str) -> None:
     wrong_password = 0
     for email in emails:
         car = Car(Api(args.url, email, password), email.split("@")[0].replace(".", " ").title(),
-                  random.Random(rng.random()), args.speed)
+                  random.Random(rng.random()), args.speed, spoofer=len(cars) < args.spoofers)
         vehicle_id = None
         login = await car.api.login()
         wrong_password += login.status_code == 401
@@ -457,6 +515,10 @@ async def simulate(args, password: str) -> None:
         sys.exit("Kunde inte logga in som demoförare. Stämmer demolösenordet?")
     if not cars:
         sys.exit("Ingen bil kunde starta. Finns det lediga bilar?")
+    cheats = [c for c in cars if c.spoofer]
+    if cheats:
+        print(f"\nFuskar med GPS:en: {', '.join(f'bil {c.car_number} ({c.name})' for c in cheats)}. "
+              "Se larmen i trafikledningen.", flush=True)
 
     customers = Customers(args.url, password, args.bookings_per_hour, random.Random(rng.random()))
     if args.bookings_per_hour > 0:
@@ -488,7 +550,7 @@ async def simulate(args, password: str) -> None:
         average = f"{sum(waits) / len(waits):.0f} s" if waits else "–"
         print(f"\nBokningar: {stats['booked']}  Erbjudanden: {stats['offers']}  Accepterade: {stats['accepted']}  "
               f"Nej: {stats['declined']}  Obesvarade: {stats['ignored']}  Klara resor: {stats['completed']}  "
-              f"Avbokade: {stats['cancelled']}\nSnittid från bokning till att en bil tackat ja: {average}")
+              f"Avbokade: {stats['cancelled']}  Falska GPS-positioner: {stats['fakes']}\nSnittid från bokning till att en bil tackat ja: {average}")
 
 
 def main() -> None:
@@ -500,10 +562,14 @@ def main() -> None:
     parser.add_argument("--url", default="http://127.0.0.1:8000", help="serverns adress")
     parser.add_argument("--seed", type=int, default=None, help="samma tal ger samma förlopp")
     parser.add_argument("--quiet", action="store_true", help="skriv bara sammanfattningen")
+    parser.add_argument("--spoofers", type=int, default=0,
+                        help="så många av bilarna fuskar med GPS:en (för GPS Guard, standard 0)")
     args = parser.parse_args()
     quiet = args.quiet
     if not 1 <= args.cars <= 50 or not 0.5 <= args.speed <= 20:
         sys.exit("--cars ska vara 1–50 och --speed 0,5–20.")
+    if not 0 <= args.spoofers <= args.cars:
+        sys.exit("--spoofers ska vara 0 till antalet bilar.")
 
     password = os.environ.get("TAXIFLOW_DEMO_PASSWORD")
     if not password:

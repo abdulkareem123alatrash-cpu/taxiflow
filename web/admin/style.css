@@ -88,6 +88,7 @@ tbody tr:hover td { background: #FAFAF8; }
 td.details { white-space: normal; color: var(--muted); font-size: .9rem; }
 .plate { font-family: "Arial Narrow", Arial, sans-serif; font-weight: 700; letter-spacing: .08em; border: 1px solid var(--asphalt); border-left: 6px solid #1F4FA8; border-radius: 3px; padding: 1px 6px; font-size: .85rem; }
 .sub { display: block; color: var(--muted); font-size: .8rem; }
+.sub.gps-suspect { color: var(--bad); font-weight: 700; margin-top: 4px; }
 .actions { display: flex; gap: 6px; justify-content: flex-end; }
 .empty-row td { text-align: center; color: var(--muted); padding: 32px; }
 

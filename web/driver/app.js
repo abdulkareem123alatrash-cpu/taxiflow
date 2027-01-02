@@ -313,10 +313,14 @@ $("#end-shift").addEventListener("click", async () => {
 // ---------- Position: real GPS or test mode ----------
 
 let watchId = null, lastSent = 0, lastSentAt = null, testTimer = null;
+// A real car sends its taximeter reading (GPS Guard compares it with the GPS). A phone has
+// no taximeter, so only test mode pretends to have one: it counts the metres the test car
+// drives – and not a click on the map, which is a jump the taximeter never saw.
+let testOdometer = null;
 const testMode = $("#test-mode");
 try { testMode.checked = localStorage.getItem("driver_test_mode") === "1"; } catch { /* ignore */ }
 
-async function sendPosition(lat, lon, heading = null, speed = null, force = false) {
+async function sendPosition(lat, lon, heading = null, speed = null, force = false, accuracy = null) {
   const nowMs = Date.now();
   const moved = lastSentAt ? map.distance([lat, lon], lastSentAt) : Infinity;
   if (!force && nowMs - lastSent < 4000 && moved < 30) return;     // at most every 4 s unless moved 30 m
@@ -327,7 +331,10 @@ async function sendPosition(lat, lon, heading = null, speed = null, force = fals
   else drawMap();
   $("#gps-warn").hidden = true;
   try {
-    await api("/api/driver/position", { method: "POST", body: { lat, lon, heading, speed_kmh: speed } });
+    const body = { lat, lon, heading, speed_kmh: speed };
+    if (accuracy != null) body.accuracy_m = Math.min(10000, accuracy);
+    if (testMode.checked && testOdometer != null) { body.odometer_m = testOdometer; body.accuracy_m = 5; }
+    await api("/api/driver/position", { method: "POST", body });
   } catch { /* the next update will try again */ }
 }
 
@@ -336,7 +343,8 @@ function startGps() {
   stopTestDrive();
   if (watchId !== null || !navigator.geolocation) return;
   watchId = navigator.geolocation.watchPosition(
-    (p) => sendPosition(p.coords.latitude, p.coords.longitude, p.coords.heading, p.coords.speed != null ? p.coords.speed * 3.6 : null),
+    (p) => sendPosition(p.coords.latitude, p.coords.longitude, p.coords.heading,
+                        p.coords.speed != null ? p.coords.speed * 3.6 : null, false, p.coords.accuracy),
     () => { $("#gps-warn").hidden = false; },
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 },
   );
@@ -360,13 +368,16 @@ map.on("click", (e) => {
 const TEST_STEP_M = 60;
 function startTestDrive() {
   if (testTimer) return;
+  if (testOdometer == null) testOdometer = 0;
   testTimer = setInterval(() => {
     const target = nextStop(), s = state.shift;
     if (!target || s?.lat == null || state.ride?.status === "arrived" || state.ride?.status === "assigned") return;
     const dist = map.distance([s.lat, s.lon], [target.lat, target.lon]);
     if (dist < 20) return;
     const step = Math.min(1, TEST_STEP_M / dist);
-    sendPosition(s.lat + (target.lat - s.lat) * step, s.lon + (target.lon - s.lon) * step, null, null, true);
+    testOdometer += dist * step;
+    sendPosition(s.lat + (target.lat - s.lat) * step, s.lon + (target.lon - s.lon) * step, null,
+                 dist * step * 3.6, true);
   }, 1000);
 }
 function stopTestDrive() { clearInterval(testTimer); testTimer = null; }

@@ -16,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from . import audit, geo, pricing
-from .models import Ride, RideEvent, RideStatus, Shift, ShiftStatus, User, VehicleClass
+from .models import GpsFlag, PositionReport, Ride, RideEvent, RideStatus, Shift, ShiftStatus, User, VehicleClass
 from .realtime import hub
 from .wakeup import dispatch_bell
 
@@ -192,6 +192,7 @@ def start(db: Session, ride: Ride, shift: Shift, actor: User) -> None:
     ride.status = RideStatus.on_trip
     ride.started_at = now()
     shift.trip_distance_m = 0                 # start measuring the trip from here
+    ride.odometer_start_m = shift.odometer_m   # and note the taximeter, if the car has one
     record(db, ride, "started", actor, shift)
     db.commit()
     notify(ride, shift)
@@ -202,8 +203,7 @@ def complete(db: Session, ride: Ride, shift: Shift, actor: User) -> None:
     ride.status = RideStatus.completed
     ride.completed_at = now()
     ride.actual_duration_s = int((ride.completed_at - aware(ride.started_at)).total_seconds())
-    # Distance from the car's GPS; if the GPS gave nothing, use the planned distance
-    ride.actual_distance_m = round(shift.trip_distance_m) or ride.distance_m
+    measure_distance(db, ride, shift)
     ride.receipt_number = f"TF-{ride.completed_at:%Y%m%d}-{ride.id:06d}"
     set_shift_status(shift, ShiftStatus.available)
     record(db, ride, "completed", actor, shift, distance_m=ride.actual_distance_m,
@@ -211,6 +211,42 @@ def complete(db: Session, ride: Ride, shift: Shift, actor: User) -> None:
     db.commit()
     notify(ride, shift)
     notify_shift(shift)
+
+
+INFLATED_SHARE = 0.15        # GPS more than 15 % (+100 m) longer than the taximeter = suspect
+INFLATED_MARGIN_M = 100
+
+
+def measure_distance(db: Session, ride: Ride, shift: Shift) -> None:
+    """The receipt's distance. The taximeter is the legal source when the car has one; the
+    GPS distance is kept as a check. If they disagree too much, or GPS Guard flagged the car
+    during the ride, the ride is marked for traffic control to look at (never shown to the customer)."""
+    gps = round(shift.trip_distance_m or 0)
+    ride.gps_distance_m = gps or None
+    start, end = ride.odometer_start_m, shift.odometer_m
+    if start is None and ride.started_at is not None:
+        # The car had sent no taximeter reading before the trip: use its first one during it
+        start = db.scalar(select(PositionReport.odometer_m)
+                          .where(PositionReport.shift_id == shift.id, PositionReport.at >= ride.started_at,
+                                 PositionReport.odometer_m.is_not(None))
+                          .order_by(PositionReport.at).limit(1))
+        ride.odometer_start_m = start
+    if start is not None and end is not None and end >= start:
+        ride.odometer_end_m = end
+        taximeter = round(end - start)
+        ride.actual_distance_m, ride.distance_source = taximeter, "taxameter"
+        if gps and gps > (1 + INFLATED_SHARE) * taximeter + INFLATED_MARGIN_M:
+            ride.gps_suspect = True
+            ride.gps_note = (f"GPS-sträckan {gps / 1000:.1f} km är {100 * (gps / max(taximeter, 1) - 1):.0f} % "
+                             f"längre än taxameterns {taximeter / 1000:.1f} km")
+    elif gps:
+        ride.actual_distance_m, ride.distance_source = gps, "gps"
+    else:
+        ride.actual_distance_m, ride.distance_source = ride.distance_m, "plan"
+    flag = db.scalar(select(GpsFlag).where(GpsFlag.ride_id == ride.id).order_by(GpsFlag.at))
+    if flag is not None and not ride.gps_suspect:
+        ride.gps_suspect = True
+        ride.gps_note = f"GPS Guard larmade under resan: {flag.reason}"
 
 
 def no_show(db: Session, ride: Ride, shift: Shift, actor: User) -> None:
@@ -296,8 +332,14 @@ MIN_MOVE_M = 5         # smaller moves are GPS noise
 
 
 def update_position(db: Session, shift: Shift, lat: float, lon: float,
-                    heading: float | None = None, speed_kmh: float | None = None) -> None:
+                    heading: float | None = None, speed_kmh: float | None = None,
+                    accuracy_m: float | None = None, odometer_m: float | None = None) -> None:
     ride = current_ride(db, shift)
+    # Keep every report for GPS Guard (see app/gps_guard.py), with the server's clock
+    db.add(PositionReport(shift_id=shift.id, at=now(), lat=lat, lon=lon, speed_kmh=speed_kmh,
+                          accuracy_m=accuracy_m, odometer_m=odometer_m))
+    if odometer_m is not None:
+        shift.odometer_m = odometer_m
     if shift.lat is not None and ride is not None and ride.status == RideStatus.on_trip:
         moved = geo.haversine_m(shift.lat, shift.lon, lat, lon)
         if MIN_MOVE_M <= moved <= MAX_JUMP_M:

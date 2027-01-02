@@ -55,6 +55,8 @@ def list_rides(status_filter: RideStatus | None = None, days: int = 7,
         base = RideOut.model_validate(ride).model_dump()
         out.append(AdminRideOut(**base, customer_name=ride.customer.full_name,
                                 customer_phone=ride.customer.phone,
-                                car_number=ride.vehicle.car_number if ride.vehicle else None))
+                                car_number=ride.vehicle.car_number if ride.vehicle else None,
+                                gps_suspect=bool(ride.gps_suspect), gps_note=ride.gps_note,
+                                distance_source=ride.distance_source))
         out[-1].vat_ore = pricing.vat_included(ride.price_ore)
     return out

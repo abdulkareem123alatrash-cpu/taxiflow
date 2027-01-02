@@ -445,7 +445,9 @@ async function loadRides() {
       el("td", {}, r.car_number ? el("strong", {}, `Bil ${r.car_number}`) : CLASS_NAMES[r.vehicle_class],
         el("span", { class: "sub" }, `${r.car_number ? CLASS_NAMES[r.vehicle_class] + ", " : ""}${r.passengers} pers.`)),
       el("td", { class: "num" }, kr(r.price_ore), el("span", { class: "sub" }, `${(r.distance_m / 1000).toFixed(1)} km`)),
-      el("td", {}, badge(text, kind)),
+      el("td", {}, badge(text, kind),
+        r.gps_suspect ? el("span", { class: "sub gps-suspect", title: r.gps_note || "" }, "GPS misstänkt") : null,
+        r.distance_source === "taxameter" ? el("span", { class: "sub" }, "Sträcka från taxametern") : null),
       el("td", {}, el("div", { class: "actions" },
         r.status === "booked" ? el("button", { class: "btn btn-primary btn-small", onclick: () => openAssign(r) }, "Skicka till bil") : null,
         ["booked", "assigned", "accepted", "arrived"].includes(r.status)

@@ -116,7 +116,8 @@ def change_status(data: ShiftStatusChange, db: Session = Depends(get_db), driver
 
 @router.post("/position", status_code=204)
 def position(data: Position, db: Session = Depends(get_db), driver: User = Depends(require_driver)):
-    rides.update_position(db, need_shift(db, driver), data.lat, data.lon, data.heading, data.speed_kmh)
+    rides.update_position(db, need_shift(db, driver), data.lat, data.lon, data.heading, data.speed_kmh,
+                          data.accuracy_m, data.odometer_m)
 
 
 # ---------- Ride steps ----------

@@ -112,6 +112,7 @@ input, select { font: inherit; color: var(--text); background: var(--raised); bo
 .key { width: 14px; height: 9px; border-radius: 3px 3px 1px 1px; display: inline-block; }
 .k-available { background: var(--free); } .k-offered { background: var(--offered); } .k-busy { background: var(--busy); }
 .k-on_break { background: var(--break); } .k-lost { background: transparent; border: 2px dashed var(--critical); }
+.k-spoof { background: transparent; border: 2px solid var(--critical); }
 .k-ride { width: 11px; height: 11px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: #fff; }
 
 /* Car markers: little roof signs with the car number */
@@ -124,6 +125,13 @@ input, select { font: inherit; color: var(--text); background: var(--raised); bo
 .car-sign.s-busy { background: var(--busy); color: #fff; }
 .car-sign.s-on_break { background: var(--break); }
 .car-sign.lost { background: #2B2F38; color: #FFB4B8; outline: 2px dashed var(--critical); outline-offset: 1px; }
+/* GPS Guard: the car's GPS looks spoofed */
+.car-sign.spoof { outline: 2px solid var(--critical); outline-offset: 2px; position: relative; }
+.car-sign.spoof::after { content: "GPS"; position: absolute; top: -13px; right: -10px; padding: 0 3px;
+                         border-radius: 3px; background: var(--critical); color: #fff; font-size: 9px; line-height: 12px; }
+.gps-badge { margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--critical-bg);
+             color: #FFB4B8; font-size: .75rem; font-weight: 700; white-space: nowrap; }
+.gps-text { color: #FFB4B8; }
 .car-sign.chosen { box-shadow: 0 0 0 3px #fff, 0 0 0 5px rgba(22,24,29,.9); }
 
 /* Waiting customers: a pin with the minutes waited */

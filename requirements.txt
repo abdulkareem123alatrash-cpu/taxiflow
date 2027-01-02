@@ -9,3 +9,5 @@ bcrypt>=4.1
 python-multipart>=0.0.9
 tzdata>=2024.1
 httpx>=0.27
+# GPS Guard – my spoofing detector, installed from its own GitHub repo (a zip, so no git needed)
+gpsguard @ https://github.com/abdulkareem123alatrash-cpu/gps-guard/archive/refs/heads/main.zip

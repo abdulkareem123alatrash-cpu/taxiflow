@@ -161,8 +161,9 @@ function initMap() {
 function carIcon(car) {
   const chosen = selected?.type === "car" && selected.id === car.id ? " chosen" : "";
   const cls = car.lost_contact ? "lost" : `s-${car.status}`;
+  const spoof = car.gps_flag ? " spoof" : "";
   return L.divIcon({ className: "car-icon", iconSize: [40, 22], iconAnchor: [20, 11],
-                     html: `<div class="car-sign ${cls}${chosen}">${car.car_number}</div>` });
+                     html: `<div class="car-sign ${cls}${spoof}${chosen}">${car.car_number}</div>` });
 }
 
 function rideIcon(ride) {
@@ -177,7 +178,8 @@ function syncMarkers() {
   for (const car of data.cars) {
     if (car.lat == null) continue;
     seenCars.add(car.id);
-    const title = `Bil ${car.car_number}, ${car.driver_first_name}: ${car.lost_contact ? "tappat kontakt" : CAR_STATUS[car.status]}`;
+    const title = `Bil ${car.car_number}, ${car.driver_first_name}: ${car.lost_contact ? "tappat kontakt" : CAR_STATUS[car.status]}`
+                  + (car.gps_flag ? ` – GPS ser förfalskad ut` : "");
     let marker = carMarkers.get(car.id);
     if (!marker) {
       marker = L.marker([car.lat, car.lon], { icon: carIcon(car), title, zIndexOffset: 1000, keyboard: true })
@@ -273,7 +275,7 @@ function connect() {
         syncMarkers();
       } else reloadSoon();
     } else if (["ride.updated", "shift.updated", "shift.ended", "dispatch.status",
-                "alarm.raised", "alarm.updated", "alarm.resolved"].includes(m.type)) {
+                "alarm.raised", "alarm.updated", "alarm.resolved", "gps.flag"].includes(m.type)) {
       reloadSoon();
     }
   };
@@ -399,7 +401,8 @@ function rideItem(r) {
       statusChip(r.status === "assigned" ? `Erbjuden bil ${r.car_number}` : RIDE_STATUS[r.status], r.status)),
     el("div", { class: "item-sub" },
       el("span", { style: level ? `color:var(--${level});font-weight:700` : "" }, wait),
-      ` · ${CLASS[r.vehicle_class]}, ${r.passengers} pers.`));
+      ` · ${CLASS[r.vehicle_class]}, ${r.passengers} pers.`,
+      r.gps_suspect && el("span", { class: "gps-badge", title: r.gps_note || "" }, "GPS misstänkt")));
 }
 
 function renderRides() {
@@ -432,7 +435,8 @@ function renderCars() {
       el("div", { class: "item-sub" },
         `${CLASS[c.vehicle_class]} · ${c.registration}`,
         c.ride_id ? ` · resa ${c.ride_id}` : "",
-        c.position_age_s != null ? ` · position ${minutesText(c.position_age_s)} sedan` : " · ingen position än")));
+        c.position_age_s != null ? ` · position ${minutesText(c.position_age_s)} sedan` : " · ingen position än",
+        c.gps_flag && el("span", { class: "gps-badge", title: c.gps_flag }, "GPS misstänkt"))));
   }
   if (!cars.length) box.append(el("p", { class: "empty" }, "Inga bilar har startat sitt pass."));
 }
@@ -475,7 +479,8 @@ function rideDetails(r) {
     fact("Bil", `${CLASS[r.vehicle_class]}, ${r.passengers} pers.${r.car_number ? ` · bil ${r.car_number}` : ""}`),
     fact("Pris", kr(r.price_ore)),
     waitingForCar && r.due ? fact("Väntat", minutesText(waited(r))) : null,
-    r.note_to_driver ? fact("Till föraren", r.note_to_driver) : null);
+    r.note_to_driver ? fact("Till föraren", r.note_to_driver) : null,
+    r.gps_suspect ? fact("GPS-kontroll", el("span", { class: "gps-text" }, r.gps_note || "GPS Guard larmade under resan")) : null);
 
   const actions = el("div", { class: "actions" });
   if (r.status === "booked") {
@@ -524,6 +529,8 @@ function carDetails(c) {
     fact("Typ", `${CLASS[c.vehicle_class]}, ${c.seats} platser`),
     fact("Position", c.position_age_s != null ? `${minutesText(c.position_age_s)} sedan` : "Ingen än"),
     c.speed_kmh != null ? fact("Fart", `${Math.round(c.speed_kmh)} km/h`) : null,
+    c.gps_flag ? fact("GPS-kontroll", el("span", { class: "gps-text" },
+      `${c.gps_flag}${c.gps_flag_source === "modell" ? " (maskininlärning)" : ""}. Jämför med taxametern och ring föraren.`)) : null,
     fact("Pass sedan", fmtTime.format(new Date(c.started_at))),
     ride ? fact("Resa", `${ride.id}: ${place(ride.pickup_address)} → ${place(ride.dropoff_address)}`) : null);
   const state = carState(c);

@@ -2,7 +2,9 @@
 
 from collections.abc import Iterator
 
-from sqlalchemy import create_engine, inspect, text
+from datetime import timezone
+
+from sqlalchemy import DateTime, TypeDecorator, create_engine, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .config import get_settings
@@ -62,3 +64,16 @@ def add_missing_columns(bind) -> list[str]:
                                       f"ON {table.name} ({column.name})"))
                 added.append(f"{table.name}.{column.name}")
     return added
+
+
+class UtcDateTime(TypeDecorator):
+    """A time with time zone. PostgreSQL keeps the zone; SQLite doesn't, and gives times back
+    without one. Those are UTC (everything is saved in UTC), so say so: otherwise the browser
+    reads "00:35" as Swedish time and every "minutes ago" is an hour wrong in winter."""
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_result_value(self, value, dialect):
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value

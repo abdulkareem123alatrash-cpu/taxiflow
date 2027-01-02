@@ -18,6 +18,7 @@ os.environ["AUTO_DISPATCH"] = "false"
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from app import gps_guard  # noqa: E402
 from app.db import Base, SessionLocal, engine  # noqa: E402
 from app.main import app  # noqa: E402
 from app.models import DriverProfile, Role, User  # noqa: E402
@@ -32,6 +33,7 @@ def clean_db():
     Base.metadata.drop_all(engine)
     Base.metadata.create_all(engine)
     auth_router._failed.clear()
+    gps_guard.guard.reset()
     yield
 
 

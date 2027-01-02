@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from .. import audit, dispatcher, monitor, rides
+from .. import audit, dispatcher, gps_guard, monitor, rides
 from ..db import get_db
 from ..models import Alarm, Ride, RideStatus, Shift, User
 from ..schemas import EndShift
@@ -21,7 +21,7 @@ router = APIRouter(prefix="/api/traffic", tags=["Trafikledning"])
 OPEN = [RideStatus.booked, RideStatus.assigned, *rides.ACTIVE]
 
 
-def car_payload(shift: Shift, ride: Ride | None, at) -> dict:
+def car_payload(shift: Shift, ride: Ride | None, at, flag=None) -> dict:
     data = rides.shift_payload(shift)
     seen = rides.aware(shift.position_at)
     data.update({
@@ -34,6 +34,9 @@ def car_payload(shift: Shift, ride: Ride | None, at) -> dict:
                         and shift.status.value != "on_break",
         "ride_id": ride.id if ride else None,
         "ride_status": ride.status.value if ride else None,
+        "gps_flag": flag.reason if flag else None,
+        "gps_flag_source": flag.source if flag else None,
+        "odometer_m": shift.odometer_m,
     })
     return data
 
@@ -54,6 +57,8 @@ def ride_row(ride: Ride, at) -> dict:
         "offer_expires_at": ride.offer_expires_at,
         "waited_s": max(0, int((at - waiting_since).total_seconds())),
         "due": not ride.is_prebooked or rides.aware(ride.pickup_at) <= at + timedelta(seconds=dispatcher.PREBOOK_LEAD_S),
+        "gps_suspect": bool(ride.gps_suspect),
+        "gps_note": ride.gps_note,
     }
 
 
@@ -67,10 +72,12 @@ def overview(db: Session = Depends(get_db), _: User = Depends(require_staff)):
     shifts = db.scalars(select(Shift).options(joinedload(Shift.driver).joinedload(User.driver),
                                               joinedload(Shift.vehicle))
                         .where(Shift.ended_at.is_(None)).order_by(Shift.started_at)).unique().all()
+    flags = gps_guard.guard.recent_flags(db, at)
     return {
         "now": at,
         "dispatch": dispatcher.status(db),
-        "cars": [car_payload(s, by_shift.get(s.id), at) for s in shifts],
+        "gps_guard": gps_guard.guard.status(),
+        "cars": [car_payload(s, by_shift.get(s.id), at, flags.get(s.id)) for s in shifts],
         "rides": [ride_row(r, at) for r in open_rides],
         "alarms": [monitor.alarm_payload(a) for a in monitor.open_alarms(db)],
     }

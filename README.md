@@ -4,7 +4,7 @@
 
 **A complete taxi system for Sundsvall and Västernorrland:** customers book at a fixed price, drivers get rides on their phone, and every booking is dispatched automatically to the nearest free car, usually in under a second. Traffic control watches it all on a live map, and the system falls back to manual dispatch by itself if the automation fails.
 
-Built in six steps with **Python, FastAPI, PostgreSQL and WebSockets**, with plain JavaScript web apps and 141 automated tests. The taxi company, drivers and cars are invented, so the system can be tried in five minutes with a simulator (see [Try it](#try-it)).
+Built in six steps with **Python, FastAPI, PostgreSQL and WebSockets**, with plain JavaScript web apps and 152 automated tests. It also checks every car's GPS for spoofing with [GPS Guard](https://github.com/abdulkareem123alatrash-cpu/gps-guard), a machine learning project of mine. The taxi company, drivers and cars are invented, so the system can be tried in five minutes with a simulator (see [Try it](#try-it)).
 
 ![Traffic control: cars as roof signs coloured by status, a selected ride with customer, trip and price](docs/screenshots/trafikledning.png)
 
@@ -17,7 +17,8 @@ Built in six steps with **Python, FastAPI, PostgreSQL and WebSockets**, with pla
 | **Automatic dispatch** | The system | Sends each booking to the best free car, fairly, and saves why it chose that car |
 | **Traffic control** `/traffic/` | Traffic controllers | Live map of every car, alarms, manual dispatch, fallback mode |
 | **Admin** `/admin/` | The company | Drivers, cars, prices, staff, bookings, statistics, audit log |
-| **Simulator** | Demo and load test | Taxis driving and customers booking, through the real API |
+| **GPS Guard** | Traffic control | Compares each car's GPS with its taximeter and raises an alarm when the GPS looks spoofed |
+| **Simulator** | Demo and load test | Taxis driving and customers booking through the real API, optionally with cheating drivers |
 
 ## What this project shows
 
@@ -25,8 +26,9 @@ Built in six steps with **Python, FastAPI, PostgreSQL and WebSockets**, with pla
 - **An algorithm that can explain itself.** Dispatch picks the nearest car in driving time, with a capped bonus for cars that have waited long. Every offer is saved with its reasons, so "why did that car get the ride?" always has an answer.
 - **Built for failure.** Alarms rise and resolve by themselves. A watchdog notices if the background job stops. In fallback mode the system switches to manual dispatch and waits for a person before switching back.
 - **Correct under concurrency.** Database rules guarantee one driver per car and one open alarm per problem. Row locks in the dispatcher stop a ride from being offered twice, or offered just after the customer cancelled it.
+- **Machine learning in a running system.** TaxiFlow keeps every position report and hands the last ten minutes of each car to GPS Guard a few times a minute. Receipts take their distance from the taximeter, not from the phone, and rides where the GPS route is much longer than the distance actually driven are marked for traffic control.
 - **Rules from the real world.** Comparison price by Transportstyrelsen's rules (TSFS 2013:41), 6 % VAT on receipts, driver licence checks, and an audit log of who changed what.
-- **Tested and shipped.** 141 pytest tests run against PostgreSQL in GitHub Actions on every push. Another CI job builds the Docker image and starts the whole system. The simulator was load-tested with 12 cars and 600 bookings an hour.
+- **Tested and shipped.** 152 pytest tests run against PostgreSQL in GitHub Actions on every push. Another CI job builds the Docker image and starts the whole system. The simulator was load-tested with 12 cars and 600 bookings an hour.
 
 ## Screenshots
 
@@ -85,13 +87,13 @@ uvicorn app.main:app --reload
 
 **A five-minute tour:**
 
-1. Start the simulator in a second window: `python -m app.simulator`.
+1. Start the simulator in a second window: `python -m app.simulator`. Add `--spoofers 2` to make two of the drivers cheat with their GPS (see [GPS Guard](#gps-guard-spoofed-gps)).
 2. Open traffic control at http://127.0.0.1:8000/traffic/ and watch bookings come in and cars take them.
 3. Click a car or a ride to see the details. As admin, choose *Testa reservläget* in the menu to watch fallback mode start, then press *Återgå till automatik*.
 4. Book a ride yourself in the customer app at http://127.0.0.1:8000/app/ and follow the car.
 5. See the numbers in admin at http://127.0.0.1:8000/admin/ under *Statistik*.
 
-To drive a car yourself, open the driver app at http://127.0.0.1:8000/driver/ and log in as a demo driver the simulator isn't using. Turn on *Testläge* in the menu and click the map: the car drives itself. The API documentation, where you can try every endpoint in the browser, is at http://127.0.0.1:8000/docs.
+To drive a car yourself, open the driver app at http://127.0.0.1:8000/driver/ and log in as a demo driver the simulator isn't using. Turn on *Testläge* in the menu and click the map: the car drives itself. In test mode the app also pretends to have a taximeter, so a click on the map far away is a jump the taximeter never saw, and GPS Guard raises an alarm. The API documentation, where you can try every endpoint in the browser, is at http://127.0.0.1:8000/docs.
 
 ### With Docker (PostgreSQL)
 
@@ -121,6 +123,7 @@ To run them against PostgreSQL, set `TEST_DATABASE_URL`, for example
 - [x] **Step 4:** automatic dispatch and a simulator with cars driving in Västernorrland
 - [x] **Step 5:** traffic control, monitoring and fallback to manual dispatch
 - [x] **Step 6:** statistics, ending dead shifts, Docker with one command, this README
+- [x] **Then:** [GPS Guard](#gps-guard-spoofed-gps) live: spoofed-GPS alarms and receipts from the taximeter
 
 ### Step 1: what is built
 
@@ -268,6 +271,24 @@ python -m app.simulator --cars 12 --bookings-per-hour 120 --speed 5
   - secrets and local databases are kept out of the image
 - **CI builds and starts the Docker setup** on every push and checks that the API answers and reaches the database.
 
+## GPS Guard: spoofed GPS
+
+A driver with a GPS spoofing app can make the phone say the car is somewhere else: near the station, to get the next customer, or zigzagging, to make a trip look longer. [GPS Guard](https://github.com/abdulkareem123alatrash-cpu/gps-guard) is a separate project of mine that detects this. It compares the GPS with the taximeter, which measures the distance from the wheels and can't be spoofed from the phone. TaxiFlow installs it as a Python package.
+
+- **Every position report is kept:** the phone's position, speed and accuracy, and the taximeter's distance. Reports older than 24 hours are deleted.
+- **A check a few times a minute.** The background round gives GPS Guard the last ten minutes of every car that sent something new. GPS Guard's rules (physics and taximeter comparison) always run. Set `GPS_GUARD_MODEL` to GPS Guard's trained model to add its Random Forest too. A check takes about 10 ms (30 ms with the model).
+- **An alarm in traffic control** with the reason in plain Swedish, for example *"Bil 101 (Daniel): GPS ser förfalskad ut – GPS har flyttat sig 3502 m längre än taxametern kört"*. It is critical if the car has a customer. The car's sign on the map gets a red GPS mark.
+- **The receipt's distance comes from the taximeter**, with the GPS distance kept as a check. A ride where the GPS route is more than 15 % (+100 m) longer than the taximeter's, or where GPS Guard raised an alarm, is marked *GPS misstänkt* in traffic control and admin. The customer never sees the mark.
+- **No taximeter, no check:** without the taximeter there is nothing trustworthy to compare with, so the receipt uses the GPS distance as before. If the package isn't installed, TaxiFlow runs as before and says so in the log.
+
+**What happened in a live run:** 8 simulated cars, 2 of them cheating (`python -m app.simulator --spoofers 2 --speed 2`), drove for 15 minutes with the rules only.
+- GPS Guard raised alarms for both cheating cars, within seconds of each fake jump, and none for the six honest cars.
+- All 3 customer trips by a cheating car were marked, with a GPS route 55–87 % longer than the taximeter's.
+- None of the 13 honest trips were marked: their GPS distance matched the taximeter within 10 m.
+- A second 10-minute run with the trained model added gave the same picture: both cheaters caught, all 3 of their trips marked, no alarms for the honest cars.
+
+![Traffic control with a critical GPS alarm: car 101 has a customer, and its GPS route is three times longer than the distance the taximeter measured](docs/screenshots/gps-guard.png)
+
 ## Tech
 
 | Part | Choice |
@@ -277,7 +298,8 @@ python -m app.simulator --cars 12 --bookings-per-hour 120 --speed 5
 | Auth | JWT bearer tokens, bcrypt password hashes, role-based access |
 | Real time | WebSockets (FastAPI), with channels per user and for staff |
 | Frontend | Plain HTML/CSS/JavaScript; customer and driver apps are installable PWAs with a Leaflet + OpenStreetMap map |
-| Tests | pytest – 141 tests, run against PostgreSQL in GitHub Actions on every push |
+| Machine learning | [GPS Guard](https://github.com/abdulkareem123alatrash-cpu/gps-guard): NumPy, pandas, scikit-learn |
+| Tests | pytest – 152 tests, run against PostgreSQL in GitHub Actions on every push |
 | Running | Docker and Docker Compose (built and started in CI on every push) |
 
 ## Project structure
@@ -287,7 +309,8 @@ app/
 ├── main.py         the FastAPI app, health check, security headers
 ├── config.py       settings from environment variables
 ├── db.py           database connection
-├── models.py       tables: users, drivers, vehicles, tariffs, rides, shifts, ride events, audit log
+├── models.py       tables: users, drivers, vehicles, tariffs, rides, shifts, ride events, audit log,
+│                   position reports, GPS flags
 ├── schemas.py      request/response shapes and validation
 ├── security.py     passwords, tokens, role checks
 ├── audit.py        writes to the audit log
@@ -296,6 +319,7 @@ app/
 ├── rides.py        ride status rules, offers, receipts
 ├── dispatcher.py   automatic dispatch: which car gets which ride, fallback mode
 ├── monitor.py      the background round, alarms and the watchdog
+├── gps_guard.py    checks every car's GPS with GPS Guard
 ├── wakeup.py       wakes the dispatcher at once when something changes
 ├── simulator.py    simulated cars and customers using the API
 ├── realtime.py     WebSocket hub
@@ -327,6 +351,7 @@ The customer gets a fixed price and the comparison price (10 km, 15 minutes, inc
 ## Limits and what I would do next
 
 - **One server process.** The WebSocket hub and the background job live in one process, so the system runs as a single instance. To run several, I would move real-time messages to Redis pub/sub and let only one instance run the background round, using a database lock.
+- **GPS Guard is trained on simulated data.** Its rules and model were built on a simulator of Sundsvall's roads, not real taxi data. Before trusting it in a real company I would check its false alarms on real drives for a few weeks, with alarms shown to traffic control but not acted on.
 - **Distances are estimates.** Prices and arrival times use straight-line distance × 1.3 unless an OSRM route server is set up (`ROUTER=osrm`). The simulated cars also drive in straight lines.
-- **No payment or taximeter.** A real company would add card payment in the app, and the approved taximeter and *redovisningscentral* reporting the law requires.
+- **No payment, and the taximeter is simulated.** TaxiFlow reads a taximeter distance sent with each position, but a real company would connect the approved taximeter itself, add card payment in the app, and the *redovisningscentral* reporting the law requires.
 - **No push notifications.** The driver app keeps a WebSocket open. A real driver app would also use push notifications, so offers reach a phone with the screen locked.

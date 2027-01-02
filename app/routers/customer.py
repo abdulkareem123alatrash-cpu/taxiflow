@@ -212,4 +212,5 @@ def receipt(ride_id: int, db: Session = Depends(get_db), customer: User = Depend
         driver_number=ride.driver.driver.driver_number, vehicle_class=ride.vehicle_class,
         price_ore=ride.price_ore, vat_rate_percent=round(pricing.VAT_RATE * 100),
         vat_ore=pricing.vat_included(ride.price_ore), price_type="Fast pris, avtalat vid bokning",
+        distance_source=ride.distance_source or "gps",
     )

@@ -20,7 +20,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .config import check_production_settings, get_settings
-from . import dispatcher, monitor
+from . import dispatcher, gps_guard, monitor
 from .db import SessionLocal, create_tables, get_db
 from .realtime import hub
 from .wakeup import dispatch_bell
@@ -118,7 +118,7 @@ def health(db: Session = Depends(get_db)):
     return {"status": "degraded" if st["mode"] == "fallback" else "ok", "app": settings.app_name,
             "live_connections": hub.connections(),
             "dispatch": {"mode": st["mode"], "last_round_s": st["last_round_s"], "failures": st["failures"]},
-            "open_alarms": len(monitor.open_alarms(db))}
+            "open_alarms": len(monitor.open_alarms(db)), "gps_guard": gps_guard.guard.status()}
 
 
 @app.middleware("http")

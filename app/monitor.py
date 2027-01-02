@@ -18,6 +18,7 @@ Alarms
   ride_slow         a car has not reached its customer 20 min after accepting,
                     or a trip takes much longer than planned
   no_free_cars      a ride has waited 2 minutes and no car is free
+  gps_spoofing      GPS Guard says a car's GPS looks spoofed (critical with a customer)
   dispatch_fallback automatic dispatch stopped working and the system switched
                     to manual dispatch by itself
 
@@ -36,7 +37,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
-from . import dispatcher, rides
+from . import dispatcher, gps_guard, rides
 from .models import Alarm, AlarmSeverity, Ride, RideEvent, RideStatus, Shift, ShiftStatus, User
 from .realtime import hub
 
@@ -158,6 +159,21 @@ def find_problems(db: Session, at: datetime) -> list[Problem]:
                     f"planerat {minutes(ride.duration_s)}.", ride_id=ride.id, shift_id=ride.shift_id))
 
     # Only once a ride has waited a little: every car being busy for a moment is normal
+    flags = gps_guard.guard.recent_flags(db, at)
+    open_shifts = {s.id: s for s in shifts}
+    for shift_id, flag in flags.items():
+        shift = open_shifts.get(shift_id)
+        if shift is None:
+            continue
+        ride = active.get(shift_id)
+        who = f"Bil {shift.vehicle.car_number} ({shift.driver.full_name.split()[0]})"
+        by = " (maskininlärning)" if flag.source == "modell" else ""
+        problems.append(Problem(
+            f"gps_spoofing:{shift_id}", "gps_spoofing", CRITICAL if ride else WARNING,
+            f"{who}: GPS ser förfalskad ut{by} – {flag.reason}.",
+            ride_id=ride.id if ride else None, shift_id=shift_id,
+            details={"source": flag.source, "score": flag.score, "rules": flag.rules}))
+
     due = [r for r in waiting if r.status == RideStatus.booked and (
         rides.aware(r.pickup_at) <= at + timedelta(seconds=dispatcher.PREBOOK_LEAD_S) if r.is_prebooked
         else (at - rides.aware(r.created_at)).total_seconds() >= NO_CARS_AFTER_S)]
@@ -233,6 +249,10 @@ def run_round(db: Session, at: datetime | None = None) -> None:
     """One round of the background job."""
     at = at or rides.now()
     rides.expire_offers(db)
+    try:
+        gps_guard.guard.run(db, at)            # is any car's GPS spoofed? (flags feed the alarms below)
+    except Exception:  # noqa: BLE001
+        db.rollback()
     try:
         dispatcher.run_once(db, at)
         dispatcher.health.ok(at)

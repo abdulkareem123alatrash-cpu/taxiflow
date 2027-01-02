@@ -27,6 +27,11 @@ class Settings(BaseSettings):
     # Automatic dispatch when the database has no saved choice yet (traffic control can switch it)
     auto_dispatch: bool = True
 
+    # GPS Guard (github.com/abdulkareem123alatrash-cpu/gps-guard): checks drivers' GPS for
+    # spoofing. The rules need no setup; a trained model file adds machine learning.
+    gps_guard: bool = True
+    gps_guard_model: str = ""           # e.g. C:/Users/you/Desktop/Mitt Bygg/gps_guard/models/detectors.pkl
+
     # Route distance/time for quotes: "estimate" (offline) or "osrm" (real roads)
     router: str = "estimate"
     osrm_url: str = "https://router.project-osrm.org"

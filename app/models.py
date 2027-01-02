@@ -14,11 +14,11 @@ Database tables.
 import enum
 from datetime import date, datetime, timezone
 
-from sqlalchemy import (JSON, Boolean, Date, DateTime, Enum, Float, ForeignKey, Index, Integer,
+from sqlalchemy import (JSON, Boolean, Date, Enum, Float, ForeignKey, Index, Integer,
                         String, Text, UniqueConstraint, text)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from .db import Base
+from .db import Base, UtcDateTime
 
 
 def utcnow() -> datetime:
@@ -51,8 +51,8 @@ class User(Base):
     # New driver accounts start inactive until an admin has checked the licence
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    last_login_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
 
     driver: Mapped["DriverProfile | None"] = relationship(
         back_populates="user", uselist=False, foreign_keys="DriverProfile.user_id")
@@ -66,7 +66,7 @@ class DriverProfile(Base):
     taxi_license_number: Mapped[str] = mapped_column(String(40), unique=True)  # taxiförarlegitimation
     taxi_license_expires: Mapped[date] = mapped_column(Date)
     notes: Mapped[str] = mapped_column(Text, default="")
-    approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    approved_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     approved_by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
     user: Mapped[User] = relationship(back_populates="driver", foreign_keys=[user_id])
@@ -89,14 +89,14 @@ class Vehicle(Base):
     vehicle_class: Mapped[VehicleClass] = mapped_column(Enum(VehicleClass, name="vehicle_class"))
     taximeter_serial: Mapped[str] = mapped_column(String(40), default="")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
 
 class AuditLog(Base):
     __tablename__ = "audit_log"
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, index=True)
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     action: Mapped[str] = mapped_column(String(60), index=True)    # e.g. driver.activated
     entity: Mapped[str] = mapped_column(String(30))                # e.g. driver, vehicle
@@ -127,7 +127,7 @@ class Tariff(Base):
     per_km_ore: Mapped[int] = mapped_column(Integer)
     per_minute_ore: Mapped[int] = mapped_column(Integer)
     minimum_fare_ore: Mapped[int] = mapped_column(Integer, default=0)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
 
 
 class RideStatus(str, enum.Enum):
@@ -157,7 +157,7 @@ class Ride(Base):
     dropoff_lat: Mapped[float] = mapped_column(Float)
     dropoff_lon: Mapped[float] = mapped_column(Float)
 
-    pickup_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    pickup_at: Mapped[datetime] = mapped_column(UtcDateTime(), index=True)
     is_prebooked: Mapped[bool] = mapped_column(Boolean, default=False)   # booked for later
     passengers: Mapped[int] = mapped_column(Integer, default=1)
     vehicle_class: Mapped[VehicleClass] = mapped_column(Enum(VehicleClass, name="vehicle_class"))
@@ -169,23 +169,30 @@ class Ride(Base):
     duration_s: Mapped[int] = mapped_column(Integer)
     tariff_snapshot: Mapped[dict] = mapped_column(JSON, default=dict)
 
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    cancelled_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     cancel_reason: Mapped[str] = mapped_column(String(200), default="")
 
     # Step 3: the car and driver, and the times of each step
     shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"), index=True)
     driver_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id"))
-    offer_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    assigned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    arrived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    offer_expires_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    assigned_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    accepted_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    arrived_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    started_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+    completed_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     actual_distance_m: Mapped[int | None] = mapped_column(Integer)     # measured from the car's GPS
     actual_duration_s: Mapped[int | None] = mapped_column(Integer)
     receipt_number: Mapped[str | None] = mapped_column(String(30), unique=True)
+    # Step GPS Guard: the taximeter is the receipt's source of distance; GPS is the check
+    odometer_start_m: Mapped[float | None] = mapped_column(Float)
+    odometer_end_m: Mapped[float | None] = mapped_column(Float)
+    gps_distance_m: Mapped[int | None] = mapped_column(Integer)
+    distance_source: Mapped[str | None] = mapped_column(String(20))      # taxameter, gps or plan
+    gps_suspect: Mapped[bool | None] = mapped_column(Boolean, default=False)
+    gps_note: Mapped[str | None] = mapped_column(String(300))
 
     customer: Mapped[User] = relationship(foreign_keys=[customer_id])
     driver: Mapped[User | None] = relationship(foreign_keys=[driver_id])
@@ -217,18 +224,19 @@ class Shift(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     driver_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
     vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), index=True)
-    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
+    started_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    ended_at: Mapped[datetime | None] = mapped_column(UtcDateTime(), index=True)
     status: Mapped[ShiftStatus] = mapped_column(Enum(ShiftStatus, name="shift_status"), default=ShiftStatus.available)
-    status_since: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    status_since: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
 
     # Last known position of the car
     lat: Mapped[float | None] = mapped_column(Float)
     lon: Mapped[float | None] = mapped_column(Float)
     heading: Mapped[float | None] = mapped_column(Float)
     speed_kmh: Mapped[float | None] = mapped_column(Float)
-    position_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    position_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     trip_distance_m: Mapped[float] = mapped_column(Float, default=0)   # GPS distance during the current trip
+    odometer_m: Mapped[float | None] = mapped_column(Float)              # the taximeter's latest reading
 
     driver: Mapped[User] = relationship()
     vehicle: Mapped[Vehicle] = relationship()
@@ -240,7 +248,7 @@ class RideEvent(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     ride_id: Mapped[int] = mapped_column(ForeignKey("rides.id", ondelete="CASCADE"), index=True)
-    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
     kind: Mapped[str] = mapped_column(String(30))          # booked, offered, declined, accepted, ...
     actor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"))
@@ -257,7 +265,7 @@ class SystemSetting(Base):
 
     key: Mapped[str] = mapped_column(String(50), primary_key=True)
     value: Mapped[dict] = mapped_column(JSON)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow, onupdate=utcnow)
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
 
@@ -292,8 +300,43 @@ class Alarm(Base):
     ride_id: Mapped[int | None] = mapped_column(ForeignKey("rides.id"))
     shift_id: Mapped[int | None] = mapped_column(ForeignKey("shifts.id"))
     details: Mapped[dict] = mapped_column(JSON, default=dict)
-    raised_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
-    acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    raised_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    acknowledged_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
     acknowledged_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
-    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_at: Mapped[datetime | None] = mapped_column(UtcDateTime())
+
+
+# ---------------------------------------------------------------------------
+# GPS Guard: every position report is kept for a while, so spoofing can be
+# detected from the recent track and shown as evidence afterwards
+# ---------------------------------------------------------------------------
+
+class PositionReport(Base):
+    """One report from a driver's phone: where, how fast, how accurate, and the taximeter."""
+    __tablename__ = "position_reports"
+    __table_args__ = (Index("ix_position_reports_shift_at", "shift_id", "at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shift_id: Mapped[int] = mapped_column(ForeignKey("shifts.id"))
+    at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+    speed_kmh: Mapped[float | None] = mapped_column(Float)
+    accuracy_m: Mapped[float | None] = mapped_column(Float)
+    odometer_m: Mapped[float | None] = mapped_column(Float)
+
+
+class GpsFlag(Base):
+    """GPS Guard said a car's GPS looked spoofed: when, why, and which detector."""
+    __tablename__ = "gps_flags"
+    __table_args__ = (Index("ix_gps_flags_shift_at", "shift_id", "at"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    shift_id: Mapped[int] = mapped_column(ForeignKey("shifts.id"))
+    ride_id: Mapped[int | None] = mapped_column(ForeignKey("rides.id"))
+    at: Mapped[datetime] = mapped_column(UtcDateTime(), default=utcnow)
+    reason: Mapped[str] = mapped_column(String(300))
+    source: Mapped[str] = mapped_column(String(20))          # regler or modell
+    score: Mapped[float | None] = mapped_column(Float)
+    rules: Mapped[str] = mapped_column(String(200), default="")
